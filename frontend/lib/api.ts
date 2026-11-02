@@ -1,9 +1,32 @@
+import { getStoredToken, clearStoredAuth } from "./auth";
 export const API_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080").replace(/\/$/, "");
 export type ServerStatus = "pending" | "online" | "stale" | "offline" | "disconnected";
 export type Server = { id:string; name:string; kind:string; host:string; os:string; status:ServerStatus|string; last_seen?:string; created_at:string; hostname?:string; kernel?:string; arch?:string; cpu_model?:string; logical_cores?:number; memory_total_bytes?:number; boot_time?:string; agent_version?:string; last_collected_at?:string; heartbeat_age_seconds?:number; agent_disconnected?:boolean };
 export async function api<T>(path:string, init?:RequestInit):Promise<T> {
-  const res = await fetch(`${API_URL}/api/v1${path}`, { ...init, headers: { "Content-Type":"application/json", ...init?.headers }, cache:"no-store" });
-  if (!res.ok) { const body = await res.json().catch(()=>({})); throw new Error(body.error || `API error ${res.status}`); }
+  const token = typeof window !== "undefined" ? getStoredToken() : null;
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...(init?.headers as Record<string, string>),
+  };
+  if (token) {
+    headers["Authorization"] = `Bearer ${token}`;
+  }
+  const res = await fetch(`${API_URL}/api/v1${path}`, {
+    ...init,
+    headers,
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    if (res.status === 401 && typeof window !== "undefined" && !path.startsWith("/auth/login")) {
+      clearStoredAuth();
+      const current = window.location.pathname + window.location.search;
+      if (!current.startsWith("/auth")) {
+        window.location.href = `/auth?next=${encodeURIComponent(current)}`;
+      }
+    }
+    throw new Error(body.error || `API error ${res.status}`);
+  }
   return res.json();
 }
 

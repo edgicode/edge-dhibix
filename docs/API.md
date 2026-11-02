@@ -83,3 +83,56 @@ Fleet summary: `{"servers":[{"server":Server,"metrics":Latest|null}],"total","st
 `ip_addresses: {public_ips, private_ips, primary_public_ip, primary_private_ip}`.
 Private covers RFC 1918, RFC 6598 (CGNAT) and IPv6 ULA; loopback and
 link-local addresses are omitted; IPv4 is preferred as primary.
+
+
+## Authentication
+
+### Login
+`POST /api/v1/auth/login`
+Body:
+```json
+{
+  "username": "mood810",
+  "password": "Strong@123"
+}
+```
+Response:
+```json
+{
+  "token": "SESSION_BEARER_TOKEN",
+  "expires_at": "2026-11-02T11:25:51Z",
+  "expires_in_seconds": 3600,
+  "user": {
+    "id": "UUID",
+    "username": "mood810",
+    "email": "mahmood.kaliika@edgicode.com",
+    "given_name": "Mahmood",
+    "surname": "Kaliika",
+    "role": "super_admin",
+    "must_change_password": true
+  }
+}
+```
+
+### Verify Session / Profile
+`GET /api/v1/auth/me`
+Header: `Authorization: Bearer <token>`
+
+### Change Password
+`POST /api/v1/auth/change-password`
+Header: `Authorization: Bearer <token>`
+Body:
+```json
+{
+  "current_password": "Strong@123",
+  "new_password": "NewSecurePassword456"
+}
+```
+
+### Logout
+`POST /api/v1/auth/logout`
+Header: `Authorization: Bearer <token>`
+
+### Users Roster
+`GET /api/v1/users`
+Header: `Authorization: Bearer <token>`

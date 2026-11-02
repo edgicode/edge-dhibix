@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"log"
 	"net"
@@ -24,28 +25,63 @@ func bearer(r *http.Request) string {
 	return ""
 }
 
-// requireAdmin protects dashboard/management routes with ADMIN_API_TOKEN.
-// When the variable is unset the routes stay open (development and existing
-// deployments behind an identity-aware proxy); startup logs a warning.
-// Agent routes never use this middleware: agents authenticate with their own
-// per-server credential.
+// extractToken retrieves the bearer or session token from Authorization header or cookie.
+func extractToken(r *http.Request) string {
+	if t := bearer(r); t != "" {
+		return t
+	}
+	if t := strings.TrimSpace(r.Header.Get("X-Auth-Token")); t != "" {
+		return t
+	}
+	if c, err := r.Cookie("server_admin_token"); err == nil && strings.TrimSpace(c.Value) != "" {
+		return strings.TrimSpace(c.Value)
+	}
+	return ""
+}
+
+// requireAdmin protects dashboard/management routes with user sessions or ADMIN_API_TOKEN.
+// When a session is valid, the authenticated user is injected into the request context.
 func (a *API) requireAdmin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t := extractToken(r)
+		if t != "" {
+			tokenHash := a.hashToken(t)
+
+			// 1. Verify against active user sessions
+			sess, user, err := a.store.GetSessionAndUser(r.Context(), tokenHash)
+			if err == nil && sess != nil && user != nil {
+				ctx := context.WithValue(r.Context(), userContextKey, user)
+				next.ServeHTTP(w, r.WithContext(ctx))
+				return
+			}
+
+			// 2. Fall back to static ADMIN_API_TOKEN if configured
+			if a.adminToken != "" && constantEqual(tokenHash, a.adminTokenHash) {
+				next.ServeHTTP(w, r)
+				return
+			}
+
+			writeError(w, http.StatusUnauthorized, "session expired or invalid")
+			return
+		}
+
 		if a.adminToken == "" {
-			next.ServeHTTP(w, r)
-			return
+			hasAdmin, _ := a.store.SuperAdminExists(r.Context())
+			if !hasAdmin {
+				next.ServeHTTP(w, r)
+				return
+			}
 		}
-		if t := bearer(r); t == "" || !constantEqual(a.hashToken(t), a.adminTokenHash) {
-			writeError(w, http.StatusUnauthorized, "admin authentication required")
-			return
-		}
-		next.ServeHTTP(w, r)
+
+		writeError(w, http.StatusUnauthorized, "authentication required")
 	})
 }
 
-// actor names the caller for audit records. The identity-aware proxy in front
-// of the dashboard sets one of these headers; fall back to a generic label.
-func actor(r *http.Request) string {
+// actor names the caller for audit records. Prefers the authenticated user from context.
+func (a *API) actor(r *http.Request) string {
+	if u := userFromContext(r.Context()); u != nil {
+		return u.Username
+	}
 	for _, h := range []string{"X-Forwarded-Email", "X-Forwarded-User", "X-Auth-Request-Email"} {
 		if v := strings.TrimSpace(r.Header.Get(h)); v != "" && len(v) <= 255 {
 			return v
@@ -62,13 +98,12 @@ func (a *API) audit(r *http.Request, action, serverID string, meta map[string]an
 		meta = map[string]any{}
 	}
 	meta["remote_addr"] = r.RemoteAddr
-	if err := a.store.Audit(r.Context(), actor(r), action, serverID, meta); err != nil {
+	if err := a.store.Audit(r.Context(), a.actor(r), action, serverID, meta); err != nil {
 		log.Printf("audit %s %s: %v", action, serverID, err)
 	}
 }
 
-// clientKey identifies the client for rate limiting. RemoteAddr has already
-// been rewritten by the RealIP middleware when behind the reverse proxy.
+// clientKey identifies the client for rate limiting.
 func clientKey(r *http.Request) string {
 	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
 		return host
@@ -83,9 +118,7 @@ func tooMany(w http.ResponseWriter, wait time.Duration, msg string) {
 	writeError(w, http.StatusTooManyRequests, msg)
 }
 
-// createEnrollmentToken issues a new agent credential for a server. The
-// plaintext is returned exactly once; only its peppered hash is stored, and
-// it replaces any previous credential.
+// createEnrollmentToken issues a new agent credential for a server.
 func (a *API) createEnrollmentToken(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	if _, err := uuid.Parse(id); err != nil {

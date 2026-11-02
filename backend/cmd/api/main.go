@@ -137,14 +137,17 @@ func main() {
 	} else {
 		log.Printf("WARNING: ADMIN_API_TOKEN is not set; dashboard API routes are unauthenticated. Set it in production.")
 	}
-	if strings.EqualFold(os.Getenv("AUTO_MIGRATE"), "true") {
-		applied, err := migrations.Apply(ctx, db)
-		if err != nil {
-			log.Fatal(err)
-		}
-		if len(applied) > 0 {
-			log.Printf("applied migrations: %v", applied)
-		}
+	// Ensure migrations are applied on start
+	applied, err := migrations.Apply(ctx, db)
+	if err != nil {
+		log.Printf("warning: migrations apply: %v", err)
+	} else if len(applied) > 0 {
+		log.Printf("applied migrations: %v", applied)
+	}
+
+	// On server start, check if super admin exists; if not, seed
+	if err := api.seedSuperAdmin(ctx); err != nil {
+		log.Printf("warning: super admin seeding: %v", err)
 	}
 	// In-process maintenance (rollups, retention, status refresh). Disable with
 	// RUN_MAINTENANCE=false when the dedicated worker is deployed; both are safe
@@ -202,14 +205,31 @@ func (a *API) cors(next http.Handler) http.Handler {
 	allowed := strings.Split(os.Getenv("CORS_ORIGINS"), ",")
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
-		for _, candidate := range allowed {
-			if strings.TrimSpace(candidate) != "" && origin == strings.TrimSpace(candidate) {
-				w.Header().Set("Access-Control-Allow-Origin", origin)
-				w.Header().Set("Vary", "Origin")
-				w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Agent-Token, X-Server-ID")
-				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+		allow := false
+		if origin != "" {
+			if len(allowed) == 0 || (len(allowed) == 1 && strings.TrimSpace(allowed[0]) == "") {
+				if strings.HasPrefix(origin, "http://localhost:") || strings.HasPrefix(origin, "http://127.0.0.1:") {
+					allow = true
+				}
+			} else {
+				for _, candidate := range allowed {
+					c := strings.TrimSpace(candidate)
+					if c != "" && (c == "*" || origin == c) {
+						allow = true
+						break
+					}
+				}
 			}
 		}
+
+		if allow {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Vary", "Origin")
+			w.Header().Set("Access-Control-Allow-Credentials", "true")
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Agent-Token, X-Server-ID, X-Auth-Token")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+		}
+
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
