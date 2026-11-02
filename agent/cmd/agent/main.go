@@ -18,6 +18,7 @@ type Config struct {
 	API, Token, ServerID string
 	Interval             time.Duration
 }
+
 type Report struct {
 	ServerID  string  `json:"server_id"`
 	Hostname  string  `json:"hostname"`
@@ -31,19 +32,46 @@ type Report struct {
 }
 
 func main() {
-	cfg := Config{API: strings.TrimRight(os.Getenv("SERVER_API_URL"), "/"), Token: os.Getenv("AGENT_TOKEN"), ServerID: os.Getenv("SERVER_ID"), Interval: 30 * time.Second}
-	if cfg.API == "" || cfg.Token == "" || cfg.ServerID == "" {
-		log.Fatal("SERVER_API_URL, AGENT_TOKEN and SERVER_ID are required")
+	apiURL := os.Getenv("SERVER_API_URL")
+	if apiURL == "" {
+		apiURL = "https://server-api.edgicode.com"
 	}
+	apiURL = strings.TrimRight(apiURL, "/")
+
+	cfg := Config{
+		API:      apiURL,
+		Token:    os.Getenv("AGENT_TOKEN"),
+		ServerID: os.Getenv("SERVER_ID"),
+		Interval: 30 * time.Second,
+	}
+
+	if cfg.Token == "" || cfg.ServerID == "" {
+		log.Fatal("AGENT_TOKEN and SERVER_ID are required")
+	}
+
 	if v := os.Getenv("REPORT_INTERVAL"); v != "" {
 		if d, e := time.ParseDuration(v); e == nil && d >= 10*time.Second {
 			cfg.Interval = d
 		}
 	}
+
+	log.Printf("Starting edgicode-agent for server ID: %s", cfg.ServerID)
+	log.Printf("Reporting to %s every %v", cfg.API, cfg.Interval)
+
 	client := &http.Client{Timeout: 10 * time.Second}
 	ticker := time.NewTicker(cfg.Interval)
 	defer ticker.Stop()
-	for {
+
+	// Initial immediate report
+	if report, err := collect(cfg.ServerID); err == nil {
+		if err := send(client, cfg, report); err != nil {
+			log.Printf("initial report failed: %v", err)
+		} else {
+			log.Printf("initial report sent successfully")
+		}
+	}
+
+	for range ticker.C {
 		report, err := collect(cfg.ServerID)
 		if err == nil {
 			err = send(client, cfg, report)
@@ -51,13 +79,13 @@ func main() {
 		if err != nil {
 			log.Printf("report failed: %v", err)
 		}
-		<-ticker.C
 	}
 }
 
 func collect(id string) (Report, error) {
 	host, _ := os.Hostname()
 	r := Report{ServerID: id, Hostname: host, OS: runtime.GOOS + "/" + runtime.GOARCH}
+
 	// Linux memory data from /proc/meminfo.
 	data, err := os.ReadFile("/proc/meminfo")
 	if err != nil {
@@ -77,6 +105,7 @@ func collect(id string) (Report, error) {
 		available = vals["MemFree"]
 	}
 	r.MemUsed = r.MemTotal - available
+
 	// Root filesystem capacity.
 	out, err := exec.Command("df", "-B1", "/").Output()
 	if err == nil {
@@ -89,6 +118,7 @@ func collect(id string) (Report, error) {
 			}
 		}
 	}
+
 	// Load average.
 	if b, e := os.ReadFile("/proc/loadavg"); e == nil {
 		f := strings.Fields(string(b))
@@ -96,7 +126,7 @@ func collect(id string) (Report, error) {
 			r.Load1, _ = strconv.ParseFloat(f[0], 64)
 		}
 	}
-	// CPU percentage is intentionally left at zero until a two-sample /proc/stat collector is enabled.
+
 	return r, nil
 }
 
