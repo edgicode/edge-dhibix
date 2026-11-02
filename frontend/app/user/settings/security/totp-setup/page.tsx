@@ -20,7 +20,6 @@ import {
 } from "lucide-react";
 import {
   generateBase32Secret,
-  generateTOTP,
   verifyTOTP,
   generateRecoveryCodes,
   formatSecret,
@@ -206,9 +205,6 @@ export default function TotpSetupPage() {
             <h1 className="page-title" style={{ margin: "0 0 6px" }}>
               Authenticator App Setup
             </h1>
-            <p className="muted" style={{ margin: 0, fontSize: 13 }}>
-              Configure Time-based One-Time Passwords (TOTP) with Google Authenticator, 1Password, or Authy.
-            </p>
           </div>
         </div>
 
@@ -395,10 +391,6 @@ export default function TotpSetupPage() {
                 <h2 style={{ fontSize: 16, margin: 0 }}>Scan with Authenticator App</h2>
               </div>
 
-              <p className="muted" style={{ fontSize: 13, margin: "0 0 16px" }}>
-                Open Google Authenticator, 1Password, or Apple Passwords on your phone and scan this QR code:
-              </p>
-
               {/* QR Code Container */}
               <div
                 style={{
@@ -479,10 +471,6 @@ export default function TotpSetupPage() {
                 <h2 style={{ fontSize: 16, margin: 0 }}>Verify Code & Activate</h2>
               </div>
 
-              <p className="muted" style={{ fontSize: 13, margin: "0 0 16px" }}>
-                Enter the 6-digit numeric verification code currently displayed on your authenticator app to confirm the setup:
-              </p>
-
               <form onSubmit={handleVerify}>
                 <div style={{ marginBottom: 16 }}>
                   <label style={{ display: "block", fontSize: 12, fontWeight: 500, color: "var(--muted)", marginBottom: 6 }}>
@@ -508,12 +496,6 @@ export default function TotpSetupPage() {
                     required
                     disabled={verifying}
                   />
-                  <div className="muted" style={{ fontSize: 11, marginTop: 8 }}>
-                    Code changes every 30 seconds. Next rotation in:{" "}
-                    <strong style={{ color: secondsRemaining <= 5 ? "#ff8b99" : "var(--accent)" }}>
-                      {secondsRemaining}s
-                    </strong>
-                  </div>
                 </div>
 
                 <div style={{ display: "flex", gap: 10 }}>

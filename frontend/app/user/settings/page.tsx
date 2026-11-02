@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Shell } from "../../../components/shell";
-import { Shield, KeyRound, Fingerprint, Smartphone, CheckCircle, ArrowRight } from "lucide-react";
+import { Shield, KeyRound, Fingerprint, Smartphone, CheckCircle } from "lucide-react";
 import { getStoredPasskeys } from "../../../lib/webauthn";
 
 export default function UserSettingsPage() {
@@ -66,10 +66,7 @@ export default function UserSettingsPage() {
                 <div style={{ minWidth: 220, flex: 1 }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                     <KeyRound size={16} style={{ color: "var(--accent)" }} />
-                    <div style={{ fontWeight: 600, fontSize: 14, color: "#fff" }}>Password</div>
-                  </div>
-                  <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>
-                    Update your administrator account password and credentials.
+                    <div style={{ fontWeight: 600, fontSize: 14, color: "#fff" }}>Change password</div>
                   </div>
                 </div>
                 <Link
@@ -126,9 +123,6 @@ export default function UserSettingsPage() {
                       </span>
                     )}
                   </div>
-                  <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>
-                    Sign in seamlessly using Touch ID, Face ID, Windows Hello, or a security key.
-                  </div>
                 </div>
                 <Link
                   href="/user/settings/security/passkey-setup"
@@ -183,9 +177,6 @@ export default function UserSettingsPage() {
                         Not configured
                       </span>
                     )}
-                  </div>
-                  <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>
-                    Generate verification codes with Google Authenticator, 1Password, or Authy.
                   </div>
                 </div>
                 <Link

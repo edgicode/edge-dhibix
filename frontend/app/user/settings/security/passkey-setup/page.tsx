@@ -10,18 +10,13 @@ import {
   CheckCircle2,
   AlertCircle,
   Trash2,
-  ShieldCheck,
-  Key,
   Laptop,
-  Check,
 } from "lucide-react";
 import {
   isWebAuthnSupported,
-  isPlatformAuthenticatorAvailable,
   getStoredPasskeys,
   registerPasskey,
   removePasskey,
-  verifyPasskey,
   StoredPasskey,
 } from "../../../../../lib/webauthn";
 
@@ -30,22 +25,13 @@ export default function PasskeySetupPage() {
   const [passkeys, setPasskeys] = useState<StoredPasskey[]>([]);
   const [passkeyName, setPasskeyName] = useState("");
   const [loading, setLoading] = useState(false);
-  const [verifying, setVerifying] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [webAuthnSupported, setWebAuthnSupported] = useState<boolean>(true);
-  const [platformSupported, setPlatformSupported] = useState<boolean>(true);
 
   useEffect(() => {
     setPasskeys(getStoredPasskeys());
-    const supported = isWebAuthnSupported();
-    setWebAuthnSupported(supported);
-
-    if (supported) {
-      isPlatformAuthenticatorAvailable().then((res) => {
-        setPlatformSupported(res);
-      });
-    }
+    setWebAuthnSupported(isWebAuthnSupported());
 
     // Suggest a default device name based on platform
     if (typeof navigator !== "undefined") {
@@ -93,29 +79,6 @@ export default function PasskeySetupPage() {
     }
   };
 
-  const handleTestPasskey = async () => {
-    setError(null);
-    setSuccess(null);
-    setVerifying(true);
-
-    try {
-      const ok = await verifyPasskey();
-      if (ok) {
-        setSuccess("Biometric / passkey authentication verified successfully!");
-      } else {
-        setError("Authentication verification failed.");
-      }
-    } catch (err: any) {
-      if (err.name === "NotAllowedError") {
-        setError("Biometric prompt was cancelled.");
-      } else {
-        setError(err.message || "Failed to verify passkey.");
-      }
-    } finally {
-      setVerifying(false);
-    }
-  };
-
   const handleDelete = (id: string, name: string) => {
     if (confirm(`Are you sure you want to remove the passkey "${name}"?`)) {
       const updated = removePasskey(id);
@@ -142,42 +105,15 @@ export default function PasskeySetupPage() {
             <h1 className="page-title" style={{ margin: "0 0 6px" }}>
               Passkey Setup
             </h1>
-            <p className="muted" style={{ margin: 0, fontSize: 13 }}>
-              Use your device's Touch ID, Face ID, Windows Hello, or FIDO2 security key for fast and phishing-resistant sign-in.
-            </p>
           </div>
         </div>
 
-        {/* Browser capabilities */}
-        <div style={{ marginTop: 20 }}>
-          {webAuthnSupported ? (
-            <div
-              className="card"
-              style={{
-                background: "#0c1a2c",
-                borderColor: "#1d3a63",
-                display: "flex",
-                alignItems: "center",
-                gap: 12,
-                padding: "12px 16px",
-              }}
-            >
-              <ShieldCheck size={20} style={{ color: "#78e0b0", flexShrink: 0 }} />
-              <div style={{ fontSize: 13 }}>
-                <strong style={{ color: "#fff" }}>WebAuthn & Biometrics Available:</strong>{" "}
-                <span className="muted">
-                  Your browser supports modern FIDO2 passkeys and{" "}
-                  {platformSupported ? "platform biometrics (Touch ID / Face ID / Windows Hello)." : "hardware security keys."}
-                </span>
-              </div>
-            </div>
-          ) : (
-            <div className="auth-banner warn">
-              <AlertCircle size={18} />
-              <span>WebAuthn is not supported in this browser. Please use a modern browser like Chrome, Safari, or Edge.</span>
-            </div>
-          )}
-        </div>
+        {!webAuthnSupported && (
+          <div className="auth-banner warn" style={{ marginTop: 16 }}>
+            <AlertCircle size={18} />
+            <span>WebAuthn is not supported in this browser. Please use a modern browser like Chrome, Safari, or Edge.</span>
+          </div>
+        )}
 
         {error && (
           <div className="auth-banner error" style={{ marginTop: 16 }}>
@@ -193,17 +129,13 @@ export default function PasskeySetupPage() {
           </div>
         )}
 
-        <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 20, marginTop: 20 }}>
+        <div style={{ marginTop: 20 }}>
           {/* Add Passkey Card */}
           <section className="card">
             <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 16 }}>
               <Fingerprint size={18} className="muted" />
               <h2 style={{ fontSize: 16, margin: 0 }}>Register New Passkey</h2>
             </div>
-
-            <p className="muted" style={{ fontSize: 13, lineHeight: 1.5, margin: "0 0 16px" }}>
-              When you click register, your operating system will prompt you for your fingerprint, face scan, device PIN, or security key.
-            </p>
 
             <form onSubmit={handleRegister}>
               <div style={{ marginBottom: 16 }}>
@@ -222,9 +154,6 @@ export default function PasskeySetupPage() {
                     style={{ paddingLeft: 12 }}
                   />
                 </div>
-                <div className="muted" style={{ fontSize: 11, marginTop: 4 }}>
-                  Give this passkey a recognizable name so you know which device it belongs to.
-                </div>
               </div>
 
               <div style={{ display: "flex", gap: 10 }}>
@@ -239,35 +168,6 @@ export default function PasskeySetupPage() {
                 </button>
               </div>
             </form>
-          </section>
-
-          {/* Verification & Testing */}
-          <section className="card">
-            <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 16 }}>
-              <Key size={18} className="muted" />
-              <h2 style={{ fontSize: 16, margin: 0 }}>Test Passkey Sign-In</h2>
-            </div>
-
-            <p className="muted" style={{ fontSize: 13, lineHeight: 1.5, margin: "0 0 16px" }}>
-              Verify that your device can authenticate your passkey with the browser without needing your password.
-            </p>
-
-            <button
-              type="button"
-              className="btn secondary"
-              onClick={handleTestPasskey}
-              disabled={verifying || passkeys.length === 0 || !webAuthnSupported}
-              style={{ display: "inline-flex", alignItems: "center", gap: 6, minHeight: 40 }}
-            >
-              <Fingerprint size={16} />
-              {verifying ? "Verifying biometrics..." : "Test Passkey Authentication"}
-            </button>
-
-            {passkeys.length === 0 && (
-              <div className="muted" style={{ fontSize: 11, marginTop: 8 }}>
-                Register a passkey first to test verification.
-              </div>
-            )}
           </section>
         </div>
 
