@@ -20,22 +20,6 @@ export default async function ServerOverview({ params }: { params: Promise<{ ser
     error = e instanceof Error ? e.message : "Unable to load server";
   }
 
-  const tabs = [
-    "health",
-    "storage",
-    "networking",
-    "files",
-    "terminal",
-    "processes",
-    "services",
-    "docker",
-    "logs",
-    "security",
-    "monitoring",
-    "backups",
-    "settings",
-  ];
-
   return (
     <Shell>
       <main className="content">
@@ -82,20 +66,7 @@ export default async function ServerOverview({ params }: { params: Promise<{ ser
                 </p>
               )}
 
-              <nav className="grid nav-grid" style={{ marginTop: 20 }} aria-label="Server management">
-                {tabs.map((t) => (
-                  <Link
-                    className="card nav-card"
-                    href={`/servers/${serverId}/${t}`}
-                    key={t}
-                    style={{ textTransform: "capitalize" }}
-                  >
-                    <span>{t}</span> <span className="muted">→</span>
-                  </Link>
-                ))}
-              </nav>
-
-              <p className="muted" style={{ fontSize: 12, marginTop: 20 }}>
+              <p className="muted" style={{ fontSize: 12, marginTop: 24 }}>
                 Last agent contact:{" "}
                 {s.last_seen ? new Date(s.last_seen).toLocaleString() : "Not yet connected"}
               </p>
