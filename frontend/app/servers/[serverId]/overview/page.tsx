@@ -1,7 +1,6 @@
 import { Shell } from "../../../../components/shell";
 import { api, Server, LatestMetrics, formatBytes, formatBitsPerSec } from "../../../../lib/api";
 import { StatusPill } from "../../../../components/telemetry";
-import { AgentTokenButton } from "../../../../components/agent-token-button";
 import Link from "next/link";
 
 export const dynamic = "force-dynamic";
@@ -57,7 +56,6 @@ export default async function ServerOverview({ params }: { params: Promise<{ ser
                 </div>
                 <div className="page-header-actions">
                   <StatusPill status={s.status} />
-                  <AgentTokenButton serverId={s.id} serverName={s.name} />
                 </div>
               </div>
 
@@ -76,6 +74,7 @@ export default async function ServerOverview({ params }: { params: Promise<{ ser
                   </div>
                 ))}
               </section>
+
               {metrics?.collected_at && (
                 <p className="muted" style={{ fontSize: 12, marginTop: 12 }}>
                   Collected {new Date(metrics.collected_at).toLocaleString()}
@@ -114,10 +113,12 @@ type Card = [string, string, string?];
 function metricCards(l: LatestMetrics | null): Card[] {
   const m = l?.metrics;
   if (!m) return ["CPU", "Memory", "Disk", "Swap", "Network in", "Network out", "Load average"].map((k) => [k, "Waiting"] as Card);
+
   const failed = (section: string) => (m.errors || []).some((e) => e.startsWith(section + ":"));
   const root = m.disks.find((d) => d.mount_point === "/") || m.disks[0];
   const net = m.network;
   const cores = m.system.logical_cores || m.cpu.cores;
+
   return [
     ["CPU", failed("cpu") ? "Unavailable" : `${m.cpu.usage_percent.toFixed(1)}%`, `${m.cpu.cores} cores`],
     [
