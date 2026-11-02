@@ -16,7 +16,11 @@ import (
 )
 
 // Store wraps the database handle.
-type Store struct{ DB *sql.DB }
+type Store struct {
+	DB *sql.DB
+	// backfilled is set after the first full-window rollup in this process.
+	backfilled bool
+}
 
 // ErrNotFound is returned when the server or its data does not exist.
 var ErrNotFound = errors.New("not found")
@@ -149,8 +153,8 @@ WHERE server_latest_metrics.collected_at < EXCLUDED.collected_at`,
  os=COALESCE(NULLIF($4,''),os), hostname=COALESCE(NULLIF($5,''),hostname),
  kernel=COALESCE(NULLIF($6,''),kernel), arch=COALESCE(NULLIF($7,''),arch),
  cpu_model=COALESCE(NULLIF($8,''),cpu_model),
- logical_cores=CASE WHEN $9>0 THEN $9 ELSE logical_cores END,
- memory_total_bytes=CASE WHEN $10>0 THEN $10 ELSE memory_total_bytes END,
+ logical_cores=CASE WHEN $9::int>0 THEN $9::int ELSE logical_cores END,
+ memory_total_bytes=CASE WHEN $10::bigint>0 THEN $10::bigint ELSE memory_total_bytes END,
  boot_time=COALESCE($11,boot_time), agent_version=COALESCE(NULLIF($12,''),agent_version)
  WHERE id=$1`,
 		serverID, receivedAt, snap.CollectedAt, sy.OS, sy.Hostname, sy.Kernel, sy.Arch, sy.CPUModel, sy.LogicalCores, i64(snap.Memory.TotalBytes), boot, agentVersion); err != nil {

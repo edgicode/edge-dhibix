@@ -156,7 +156,9 @@ type Heartbeat struct {
 // ValidationError is returned for payloads that must be rejected with 400/422.
 type ValidationError struct{ Problems []string }
 
-func (e *ValidationError) Error() string { return "invalid telemetry: " + strings.Join(e.Problems, "; ") }
+func (e *ValidationError) Error() string {
+	return "invalid telemetry: " + strings.Join(e.Problems, "; ")
+}
 
 // Normalize validates h and returns a structured snapshot. Legacy flat
 // payloads are converted. now is the server receive time.

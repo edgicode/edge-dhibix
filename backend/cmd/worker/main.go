@@ -1,17 +1,60 @@
+// Command worker runs telemetry maintenance (5-minute rollups, retention and
+// status refresh) outside the API process. It is safe to run alongside the
+// API's in-process loop: maintenance takes a database advisory lock.
 package main
 
 import (
+	"context"
+	"database/sql"
 	"log"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
+
+	_ "github.com/jackc/pgx/v5/stdlib"
+
+	"github.com/edgicode/server-admin/backend/internal/config"
+	"github.com/edgicode/server-admin/backend/internal/store"
 )
 
 func main() {
-	log.Println("server-admin worker started")
-	ticker := time.NewTicker(30 * time.Second)
-	defer ticker.Stop()
-	for range ticker.C {
-		// TODO: evaluate stale-agent thresholds, alert rules, retention and backup jobs.
-		log.Println("worker heartbeat", os.Getenv("APP_ENV"))
+	dsn := os.Getenv("DATABASE_URL")
+	if dsn == "" {
+		log.Fatal("DATABASE_URL is required")
+	}
+	cfg, err := config.FromEnv(nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer db.Close()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	s := &store.Store{DB: db}
+	log.Printf("server-admin worker started (interval %v)", cfg.MaintenanceInterval)
+	t := time.NewTicker(cfg.MaintenanceInterval)
+	defer t.Stop()
+	for {
+		c, cancel := context.WithTimeout(ctx, 5*time.Minute)
+		res, err := s.RunMaintenance(c, cfg, time.Now())
+		cancel()
+		switch {
+		case err != nil:
+			log.Printf("maintenance failed: %v", err)
+		case res.Skipped:
+			log.Printf("maintenance skipped: another instance holds the lock")
+		default:
+			log.Printf("maintenance: rollup_rows=%d status_updates=%d deleted=%v", res.RollupBuckets, res.StatusUpdated, res.Deleted)
+		}
+		select {
+		case <-ctx.Done():
+			log.Printf("worker stopping")
+			return
+		case <-t.C:
+		}
 	}
 }

@@ -43,13 +43,19 @@ func (s *Store) RunMaintenance(ctx context.Context, cfg config.Monitoring, now t
 	}
 	defer conn.ExecContext(context.Background(), `SELECT pg_advisory_unlock($1)`, maintenanceLock)
 
-	// Recompute the last two hours of completed 5-minute buckets (idempotent,
-	// also catches late-arriving samples).
-	to := now.UTC().Truncate(RollupStep)
-	from := to.Add(-2 * time.Hour)
+	// Recompute the last two hours of 5-minute buckets, including the current
+	// partial bucket (idempotent upsert, also catches late-arriving samples).
+	// The first run in each process backfills the whole raw-retention window
+	// so rollups survive downtime of the maintenance job.
+	to := now.UTC()
+	from := to.Truncate(RollupStep).Add(-2 * time.Hour)
+	if !s.backfilled {
+		from = to.Add(-cfg.RawRetention).Truncate(RollupStep)
+	}
 	if res.RollupBuckets, err = rollup(ctx, conn, from, to); err != nil {
 		return res, fmt.Errorf("rollup: %w", err)
 	}
+	s.backfilled = true
 
 	rawCut := now.Add(-cfg.RawRetention)
 	for _, t := range RawTables {
