@@ -118,11 +118,11 @@ type CPU struct {
 
 // CPUSampler computes utilization from consecutive /proc/stat samples.
 type CPUSampler struct {
-	mu     sync.Mutex
-	read   func() (CPUStat, error)
-	sleep  func(time.Duration)
-	prime  time.Duration
-	prev   *CPUStat
+	mu    sync.Mutex
+	read  func() (CPUStat, error)
+	sleep func(time.Duration)
+	prime time.Duration
+	prev  *CPUStat
 }
 
 // NewCPUSampler creates a sampler reading through read. prime is the delay

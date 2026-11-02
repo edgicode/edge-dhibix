@@ -53,7 +53,6 @@ type Network struct {
 	RateValid bool `json:"rate_valid"`
 }
 
-
 // NetSampler turns cumulative counters into per-second rates.
 type NetSampler struct {
 	mu   sync.Mutex

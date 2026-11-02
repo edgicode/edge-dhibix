@@ -2,149 +2,164 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
-	"os/exec"
+	"os/signal"
 	"runtime"
-	"strconv"
 	"strings"
+	"syscall"
 	"time"
+
+	"github.com/edgicode/server-admin/agent/internal/metrics"
 )
+
+// Version is overridable at build time with -ldflags "-X main.Version=...".
+var Version = "0.2.0"
+
+// SchemaVersion of the structured telemetry payload understood by the API.
+const SchemaVersion = 2
 
 type Config struct {
 	API, Token, ServerID string
+	ProcRoot, HostRoot   string
 	Interval             time.Duration
 }
 
+// Report is the heartbeat payload. The flat fields are kept for backwards
+// compatibility with API versions that predate structured telemetry; Metrics
+// carries the full structured snapshot.
 type Report struct {
-	ServerID  string  `json:"server_id"`
-	Hostname  string  `json:"hostname"`
-	OS        string  `json:"os"`
+	SchemaVersion int       `json:"schema_version"`
+	AgentVersion  string    `json:"agent_version"`
+	ServerID      string    `json:"server_id"`
+	Hostname      string    `json:"hostname"`
+	OS            string    `json:"os"`
+	CollectedAt   time.Time `json:"collected_at"`
+
 	CPU       float64 `json:"cpu_percent"`
-	MemTotal  int64   `json:"memory_total_bytes"`
-	MemUsed   int64   `json:"memory_used_bytes"`
-	DiskTotal int64   `json:"disk_total_bytes"`
-	DiskUsed  int64   `json:"disk_used_bytes"`
+	MemTotal  uint64  `json:"memory_total_bytes"`
+	MemUsed   uint64  `json:"memory_used_bytes"`
+	DiskTotal uint64  `json:"disk_total_bytes"`
+	DiskUsed  uint64  `json:"disk_used_bytes"`
 	Load1     float64 `json:"load1"`
+
+	Metrics metrics.Snapshot `json:"metrics"`
 }
 
-func main() {
+func loadConfig() Config {
 	apiURL := os.Getenv("SERVER_API_URL")
 	if apiURL == "" {
 		apiURL = "https://server-api.edgicode.com"
 	}
-	apiURL = strings.TrimRight(apiURL, "/")
-
 	cfg := Config{
-		API:      apiURL,
+		API:      strings.TrimRight(apiURL, "/"),
 		Token:    os.Getenv("AGENT_TOKEN"),
 		ServerID: os.Getenv("SERVER_ID"),
-		Interval: 30 * time.Second,
+		ProcRoot: os.Getenv("HOST_PROC"),
+		HostRoot: os.Getenv("HOST_ROOT"),
+		Interval: 15 * time.Second,
 	}
+	if v := os.Getenv("REPORT_INTERVAL"); v != "" {
+		if d, e := time.ParseDuration(v); e == nil && d >= 5*time.Second {
+			cfg.Interval = d
+		} else {
+			log.Printf("ignoring REPORT_INTERVAL=%q (minimum 5s)", v)
+		}
+	}
+	return cfg
+}
 
+func main() {
+	cfg := loadConfig()
 	if cfg.Token == "" || cfg.ServerID == "" {
 		log.Fatal("AGENT_TOKEN and SERVER_ID are required")
 	}
-
-	if v := os.Getenv("REPORT_INTERVAL"); v != "" {
-		if d, e := time.ParseDuration(v); e == nil && d >= 10*time.Second {
-			cfg.Interval = d
-		}
+	if !strings.HasPrefix(cfg.API, "https://") && !strings.HasPrefix(cfg.API, "http://localhost") && !strings.HasPrefix(cfg.API, "http://127.0.0.1") {
+		log.Printf("WARNING: SERVER_API_URL %s is not HTTPS; the agent token will travel unencrypted", cfg.API)
 	}
 
-	log.Printf("Starting edgicode-agent for server ID: %s", cfg.ServerID)
-	log.Printf("Reporting to %s every %v", cfg.API, cfg.Interval)
+	log.Printf("edgicode-agent %s starting for server %s", Version, cfg.ServerID)
+	log.Printf("reporting to %s every %v", cfg.API, cfg.Interval)
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	col := metrics.NewCollector(cfg.ProcRoot, cfg.HostRoot)
 	client := &http.Client{Timeout: 10 * time.Second}
-	ticker := time.NewTicker(cfg.Interval)
-	defer ticker.Stop()
 
-	// Initial immediate report
-	if report, err := collect(cfg.ServerID); err == nil {
-		if err := send(client, cfg, report); err != nil {
-			log.Printf("initial report failed: %v", err)
-		} else {
-			log.Printf("initial report sent successfully")
+	tick := func() {
+		r := buildReport(cfg.ServerID, col.Collect())
+		for _, e := range r.Metrics.Errors {
+			log.Printf("collection warning: %s", e)
 		}
-	}
-
-	for range ticker.C {
-		report, err := collect(cfg.ServerID)
-		if err == nil {
-			err = send(client, cfg, report)
-		}
-		if err != nil {
+		if err := send(ctx, client, cfg, r); err != nil {
 			log.Printf("report failed: %v", err)
 		}
 	}
+
+	tick() // immediate first report; CPU sampler primes its own baseline
+	ticker := time.NewTicker(cfg.Interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			log.Printf("shutting down")
+			return
+		case <-ticker.C:
+			tick()
+		}
+	}
 }
 
-func collect(id string) (Report, error) {
-	host, _ := os.Hostname()
-	r := Report{ServerID: id, Hostname: host, OS: runtime.GOOS + "/" + runtime.GOARCH}
+func buildReport(id string, s metrics.Snapshot) Report {
+	r := Report{
+		SchemaVersion: SchemaVersion,
+		AgentVersion:  Version,
+		ServerID:      id,
+		Hostname:      s.System.Hostname,
+		OS:            s.System.OS,
+		CollectedAt:   s.CollectedAt,
+		CPU:           s.CPU.UsagePercent,
+		MemTotal:      s.Memory.TotalBytes,
+		MemUsed:       s.Memory.UsedBytes,
+		Load1:         s.System.Load1,
+		Metrics:       s,
+	}
+	if r.OS == "" {
+		r.OS = runtime.GOOS + "/" + runtime.GOARCH
+	}
+	if d, ok := s.RootDisk(); ok {
+		r.DiskTotal, r.DiskUsed = d.TotalBytes, d.UsedBytes
+	}
+	return r
+}
 
-	// Linux memory data from /proc/meminfo.
-	data, err := os.ReadFile("/proc/meminfo")
+func send(ctx context.Context, c *http.Client, cfg Config, r Report) error {
+	b, err := json.Marshal(r)
 	if err != nil {
-		return r, err
+		return err
 	}
-	vals := map[string]int64{}
-	for _, line := range strings.Split(string(data), "\n") {
-		f := strings.Fields(line)
-		if len(f) >= 2 {
-			n, _ := strconv.ParseInt(f[1], 10, 64)
-			vals[strings.TrimSuffix(f[0], ":")] = n * 1024
-		}
-	}
-	r.MemTotal = vals["MemTotal"]
-	available := vals["MemAvailable"]
-	if available == 0 {
-		available = vals["MemFree"]
-	}
-	r.MemUsed = r.MemTotal - available
-
-	// Root filesystem capacity.
-	out, err := exec.Command("df", "-B1", "/").Output()
-	if err == nil {
-		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-		if len(lines) > 1 {
-			f := strings.Fields(lines[len(lines)-1])
-			if len(f) >= 4 {
-				r.DiskTotal, _ = strconv.ParseInt(f[1], 10, 64)
-				r.DiskUsed, _ = strconv.ParseInt(f[2], 10, 64)
-			}
-		}
-	}
-
-	// Load average.
-	if b, e := os.ReadFile("/proc/loadavg"); e == nil {
-		f := strings.Fields(string(b))
-		if len(f) > 0 {
-			r.Load1, _ = strconv.ParseFloat(f[0], 64)
-		}
-	}
-
-	return r, nil
-}
-
-func send(c *http.Client, cfg Config, r Report) error {
-	b, _ := json.Marshal(r)
-	req, err := http.NewRequest(http.MethodPost, cfg.API+"/api/v1/agents/heartbeat", bytes.NewReader(b))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.API+"/api/v1/agents/heartbeat", bytes.NewReader(b))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Agent-Token", cfg.Token)
+	req.Header.Set("X-Server-ID", cfg.ServerID)
+	req.Header.Set("User-Agent", "edgicode-agent/"+Version)
 	resp, err := c.Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("API returned %s", resp.Status)
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return fmt.Errorf("API returned %s: %s", resp.Status, strings.TrimSpace(string(msg)))
 	}
 	return nil
 }
