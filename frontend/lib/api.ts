@@ -15,7 +15,7 @@ export type Snapshot = {
   memory:{ total_bytes:number; used_bytes:number; available_bytes:number; free_bytes:number; cached_bytes:number; buffers_bytes:number; used_percent:number };
   swap:{ total_bytes:number; used_bytes:number; available_bytes:number; used_percent:number };
   disks:DiskMetric[];
-  network:{ interfaces:InterfaceMetric[]; rx_bytes_per_sec:number; tx_bytes_per_sec:number; rate_valid:boolean; totals_scope?:string; interval_seconds?:number };
+  network:{ interfaces:InterfaceMetric[]; rx_bytes_per_sec:number; tx_bytes_per_sec:number; rx_packets_per_sec?:number; tx_packets_per_sec?:number; rate_valid:boolean; totals_scope?:string; interval_seconds?:number };
   system:{ hostname:string; os:string; kernel:string; arch:string; cpu_model:string; logical_cores:number; load1:number; load5:number; load15:number; uptime_seconds:number; boot_time:number };
   errors?:string[];
 };
