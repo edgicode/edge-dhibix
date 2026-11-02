@@ -118,9 +118,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         body: JSON.stringify({ username, password }),
       });
 
-      const data = await res.json();
+      const contentType = res.headers.get("content-type") || "";
+      let data: any = {};
+      if (contentType.includes("application/json")) {
+        data = await res.json().catch(() => ({}));
+      } else {
+        const text = await res.text().catch(() => "");
+        if (!res.ok) {
+          return { mustChangePassword: false, error: text || `Server error (${res.status})` };
+        }
+      }
+
       if (!res.ok) {
-        return { mustChangePassword: false, error: data.error || "Login failed" };
+        return { mustChangePassword: false, error: data.error || `Login failed (${res.status})` };
       }
 
       setStoredAuth(data.token, data.user, data.expires_at);
@@ -173,7 +183,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }),
       });
 
-      const data = await res.json();
+      const contentType = res.headers.get("content-type") || "";
+      let data: any = {};
+      if (contentType.includes("application/json")) {
+        data = await res.json().catch(() => ({}));
+      } else {
+        const text = await res.text().catch(() => "");
+        if (!res.ok) {
+          return { success: false, error: text || `Server error (${res.status})` };
+        }
+      }
+
       if (!res.ok) {
         return { success: false, error: data.error || "Failed to update password" };
       }

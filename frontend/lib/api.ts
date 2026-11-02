@@ -17,7 +17,19 @@ export async function api<T>(path:string, init?:RequestInit):Promise<T> {
     cache: "no-store",
   });
   if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
+    let errorMsg = `API error ${res.status}`;
+    try {
+      const contentType = res.headers.get("content-type") || "";
+      if (contentType.includes("application/json")) {
+        const body = await res.json();
+        if (body?.error) errorMsg = body.error;
+      } else {
+        const text = await res.text();
+        if (text) errorMsg = text;
+      }
+    } catch {
+      // ignore parse failure
+    }
     if (res.status === 401 && typeof window !== "undefined" && !path.startsWith("/auth/login")) {
       clearStoredAuth();
       const current = window.location.pathname + window.location.search;
@@ -25,7 +37,7 @@ export async function api<T>(path:string, init?:RequestInit):Promise<T> {
         window.location.href = `/auth?next=${encodeURIComponent(current)}`;
       }
     }
-    throw new Error(body.error || `API error ${res.status}`);
+    throw new Error(errorMsg);
   }
   return res.json();
 }

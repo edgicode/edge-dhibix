@@ -178,7 +178,20 @@ func (a *API) routes() http.Handler {
 		// Agent routes: authenticated per request by the server's agent credential.
 		r.With(timeout).Post("/agents/enroll", a.enrollAgent)
 		r.With(timeout).Post("/agents/heartbeat", a.heartbeat)
-		// Dashboard routes: ADMIN_API_TOKEN when configured.
+
+		// Public authentication routes
+		r.With(timeout).Post("/auth/login", a.login)
+
+		// Authenticated auth routes & users roster
+		r.Group(func(r chi.Router) {
+			r.Use(timeout, a.requireAdmin)
+			r.Get("/auth/me", a.authMe)
+			r.Post("/auth/change-password", a.changePassword)
+			r.Post("/auth/logout", a.logout)
+			r.Get("/users", a.listUsers)
+		})
+
+		// Dashboard routes: ADMIN_API_TOKEN or user session.
 		r.Group(func(r chi.Router) {
 			r.Use(a.requireAdmin)
 			// Server-Sent Events: no request timeout.
