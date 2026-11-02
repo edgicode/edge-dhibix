@@ -2,6 +2,8 @@ package metrics
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -217,7 +219,7 @@ const netdev2 = `    lo: 9000 90 0 0 0 0 0 0 9000 90 0 0 0 0 0 0
 func TestNetworkThroughput(t *testing.T) {
 	var s NetSampler
 	t0 := time.Unix(1000, 0)
-	n := s.Sample(ParseNetDev(strings.NewReader(netdev1)), map[string][]string{"eth0": {"10.0.0.2/24"}}, t0)
+	n := s.Sample(ParseNetDev(strings.NewReader(netdev1)), map[string]IfaceInfo{"eth0": {Addresses: []string{"10.0.0.2/24"}, Up: true}, "lo": {Virtual: true}}, t0)
 	if n.RateValid || n.RxBytesPerSec != 0 {
 		t.Fatalf("first sample must have no rate: %+v", n)
 	}
@@ -254,5 +256,115 @@ func TestSystemParsers(t *testing.T) {
 	}
 	if o := ParseOSRelease(strings.NewReader("NAME=\"Ubuntu\"\nPRETTY_NAME=\"Ubuntu 24.04 LTS\"\n")); o != "Ubuntu 24.04 LTS" {
 		t.Fatalf("os %q", o)
+	}
+}
+
+func TestCPUBreakdownAndIOWaitDecrease(t *testing.T) {
+	prev := CPUTimes{User: 100, Nice: 0, System: 50, Idle: 800, IOWait: 50, Steal: 0}
+	// +40 user, +10 nice, +20 system, +10 irq, +100 idle, +10 iowait, +10 steal = 200
+	cur := CPUTimes{User: 140, Nice: 10, System: 70, IRQ: 10, Idle: 900, IOWait: 60, Steal: 10}
+	out, ok := cpuFrom(CPUStat{Total: prev}, CPUStat{Total: cur})
+	if !ok {
+		t.Fatal("expected valid delta")
+	}
+	if out.UsagePercent != 45 || out.UserPercent != 25 || out.SystemPercent != 15 || out.IOWaitPercent != 5 || out.StealPercent != 5 || out.IdlePercent != 50 {
+		t.Fatalf("breakdown wrong: %+v", out)
+	}
+	// iowait going backwards on SMP must not be treated as a reset.
+	cur2 := cur
+	cur2.User += 100
+	cur2.Idle += 100
+	cur2.IOWait -= 5
+	if p, ok := Utilization(cur, cur2); !ok || p != 50 {
+		t.Fatalf("iowait decrease: want 50%% ok, got %v ok=%v", p, ok)
+	}
+}
+
+func TestCPUSamplerRebaselinesOnReboot(t *testing.T) {
+	f := &fakeStat{seq: []CPUStat{
+		stat("cpu 0 0 0 100 0 0 0 0\nbtime 1700000000\n"),
+		stat("cpu 50 0 0 150 0 0 0 0\nbtime 1700000000\n"), // 50%
+		// Reboot where new counters happen to exceed old ones: btime changes.
+		stat("cpu 900 0 0 900 0 0 0 0\nbtime 1700100000\n"),
+		stat("cpu 1000 0 0 1000 0 0 0 0\nbtime 1700100000\n"), // 50% vs new baseline
+	}}
+	s := NewCPUSampler(f.read, 0)
+	s.sleep = func(time.Duration) {}
+	for i, w := range []float64{50, 50} {
+		c, err := s.Sample()
+		if err != nil || c.UsagePercent != w {
+			t.Fatalf("sample %d: want %v got %v err=%v", i, w, c.UsagePercent, err)
+		}
+	}
+	if f.i != 4 {
+		t.Fatalf("reboot should force a fresh baseline read, reads=%d", f.i)
+	}
+}
+
+func TestCPUSamplerPerCoreHotplug(t *testing.T) {
+	f := &fakeStat{seq: []CPUStat{
+		stat("cpu 0 0 0 200 0 0 0 0\ncpu0 0 0 0 100 0 0 0 0\ncpu1 0 0 0 100 0 0 0 0\n"),
+		stat("cpu 100 0 0 300 0 0 0 0\ncpu0 100 0 0 100 0 0 0 0\ncpu1 0 0 0 200 0 0 0 0\n"),
+		stat("cpu 200 0 0 300 0 0 0 0\ncpu0 200 0 0 100 0 0 0 0\n"), // cpu1 offlined
+	}}
+	s := NewCPUSampler(f.read, 0)
+	s.sleep = func(time.Duration) {}
+	c, _ := s.Sample()
+	if len(c.PerCore) != 2 || c.PerCore[0] != 100 || c.PerCore[1] != 0 || c.UsagePercent != 50 {
+		t.Fatalf("per-core wrong %+v", c)
+	}
+	c, err := s.Sample()
+	if err != nil || c.PerCore != nil || c.Cores != 1 || c.UsagePercent != 100 {
+		t.Fatalf("hotplug: per-core must be omitted, got %+v err=%v", c, err)
+	}
+}
+
+const netdevVirt1 = `    lo: 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+  eth0: 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+docker0: 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+vethab12: 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+`
+const netdevVirt2 = `    lo: 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+  eth0: 4000 40 0 0 0 0 0 0 2000 20 0 0 0 0 0 0
+docker0: 3000 30 0 0 0 0 0 0 1000 10 0 0 0 0 0 0
+vethab12: 3000 30 0 0 0 0 0 0 1000 10 0 0 0 0 0 0
+`
+
+func TestNetworkTotalsExcludeVirtual(t *testing.T) {
+	info := map[string]IfaceInfo{"eth0": {Up: true}, "docker0": {Virtual: true}, "vethab12": {Virtual: true}, "lo": {Virtual: true}}
+	var s NetSampler
+	t0 := time.Unix(0, 0)
+	s.Sample(ParseNetDev(strings.NewReader(netdevVirt1)), info, t0)
+	n := s.Sample(ParseNetDev(strings.NewReader(netdevVirt2)), info, t0.Add(2*time.Second))
+	if n.TotalsScope != ScopePhysical || n.RxBytesPerSec != 2000 || n.TxBytesPerSec != 1000 || n.RxPacketsPerSec != 20 || n.IntervalSeconds != 2 {
+		t.Fatalf("container bridge traffic must not be double counted: %+v", n)
+	}
+	// No physical NIC visible (container): fall back to all non-loopback.
+	var c NetSampler
+	only := map[string]IfaceInfo{"vethab12": {Virtual: true}, "lo": {Virtual: true}}
+	c.Sample(map[string]NetCounters{"vethab12": {}, "lo": {}}, only, t0)
+	n = c.Sample(map[string]NetCounters{"vethab12": {RxBytes: 100}, "lo": {RxBytes: 999}}, only, t0.Add(time.Second))
+	if n.TotalsScope != ScopeAllNonLoopback || n.RxBytesPerSec != 100 {
+		t.Fatalf("fallback totals wrong: %+v", n)
+	}
+}
+
+func TestIsVirtualInterfaceHeuristic(t *testing.T) {
+	for name, want := range map[string]bool{"eth0": false, "ens3": false, "enp0s31f6": false, "docker0": true, "veth1a2b": true, "br-12ab": true, "lo": true, "wg0": true} {
+		if got := IsVirtualInterface("", name); got != want {
+			t.Errorf("%s: want virtual=%v", name, want)
+		}
+	}
+}
+
+func TestIsVirtualInterfaceSysfs(t *testing.T) {
+	root := t.TempDir()
+	for _, p := range []string{"class/net/eth0", "class/net/br0", "devices/virtual/net/br0"} {
+		if err := os.MkdirAll(filepath.Join(root, p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if IsVirtualInterface(root, "eth0") || !IsVirtualInterface(root, "br0") {
+		t.Fatal("sysfs classification wrong")
 	}
 }

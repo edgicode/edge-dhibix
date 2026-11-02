@@ -19,17 +19,21 @@ type Snapshot struct {
 	Disks       []Disk    `json:"disks"`
 	Network     Network   `json:"network"`
 	System      System    `json:"system"`
-	// Errors lists sections that could not be collected this round.
+	// Errors lists sections that could not be collected this round, as
+	// "<section>: <reason>". The API stores those sections as missing.
 	Errors []string `json:"errors,omitempty"`
 }
 
-// Collector gathers host metrics from procfs and statfs.
+// Collector gathers host metrics from procfs, sysfs and statfs.
 type Collector struct {
 	ProcRoot string // usually /proc; /host/proc inside a container
 	HostRoot string // "" or "/" on the host; e.g. /host inside a container
+	SysRoot  string // usually /sys; /host/sys inside a container
 	EtcRoot  string // directory holding os-release
 	cpu      *CPUSampler
 	net      NetSampler
+	// ifaces lists local interfaces with addresses; replaceable in tests.
+	ifaces func() map[string]IfaceInfo
 }
 
 // NewCollector builds a collector. Empty roots default to the local host.
@@ -37,11 +41,15 @@ func NewCollector(procRoot, hostRoot string) *Collector {
 	if procRoot == "" {
 		procRoot = "/proc"
 	}
-	etc := "/etc"
+	etc, sys := "/etc", "/sys"
 	if hostRoot != "" && hostRoot != "/" {
 		etc = filepath.Join(hostRoot, "etc")
+		sys = filepath.Join(hostRoot, "sys")
 	}
-	c := &Collector{ProcRoot: procRoot, HostRoot: hostRoot, EtcRoot: etc}
+	if v := os.Getenv("HOST_SYS"); v != "" {
+		sys = v
+	}
+	c := &Collector{ProcRoot: procRoot, HostRoot: hostRoot, SysRoot: sys, EtcRoot: etc}
 	c.cpu = NewCPUSampler(func() (CPUStat, error) {
 		b, err := os.ReadFile(filepath.Join(procRoot, "stat"))
 		if err != nil {
@@ -49,6 +57,7 @@ func NewCollector(procRoot, hostRoot string) *Collector {
 		}
 		return ParseProcStat(bytes.NewReader(b))
 	}, time.Second)
+	c.ifaces = func() map[string]IfaceInfo { return interfaceInfo(c.SysRoot) }
 	return c
 }
 
@@ -56,10 +65,22 @@ func (c *Collector) read(name string) ([]byte, error) {
 	return os.ReadFile(filepath.Join(c.ProcRoot, name))
 }
 
+// mounts returns the mount table of the host. Inside a container with the
+// host's /proc mounted, PID 1's table is the host's; "self" would be the
+// container's own namespace.
+func (c *Collector) mounts() ([]byte, error) {
+	if c.HostRoot != "" && c.HostRoot != "/" {
+		if b, err := c.read("1/mounts"); err == nil {
+			return b, nil
+		}
+	}
+	return c.read("self/mounts")
+}
+
 // Collect takes one snapshot. Individual section failures are recorded in
 // Errors instead of aborting, so partial telemetry still reaches the API.
 func (c *Collector) Collect() Snapshot {
-	s := Snapshot{CollectedAt: time.Now().UTC(), Disks: []Disk{}}
+	s := Snapshot{CollectedAt: time.Now().UTC(), Disks: []Disk{}, Network: Network{Interfaces: []Interface{}}}
 	fail := func(sec string, err error) { s.Errors = append(s.Errors, sec+": "+err.Error()) }
 
 	if cpu, err := c.cpu.Sample(); err != nil {
@@ -76,7 +97,7 @@ func (c *Collector) Collect() Snapshot {
 		s.Memory, s.Swap = m, sw
 	}
 
-	if b, err := c.read("self/mounts"); err != nil {
+	if b, err := c.mounts(); err != nil {
 		fail("disk", err)
 	} else {
 		s.Disks = CollectDisks(ParseMounts(bytes.NewReader(b)), c.HostRoot, Statfs)
@@ -85,7 +106,7 @@ func (c *Collector) Collect() Snapshot {
 	if b, err := c.read("net/dev"); err != nil {
 		fail("network", err)
 	} else {
-		s.Network = c.net.Sample(ParseNetDev(bytes.NewReader(b)), interfaceAddrs(), time.Now())
+		s.Network = c.net.Sample(ParseNetDev(bytes.NewReader(b)), c.ifaces(), time.Now())
 	}
 
 	s.System = c.system(&s)
@@ -132,22 +153,27 @@ func (c *Collector) system(s *Snapshot) System {
 	return sys
 }
 
-// interfaceAddrs maps interface names to their CIDR addresses. Inside a
-// container without host networking this only sees the container's interfaces.
-func interfaceAddrs() map[string][]string {
-	out := map[string][]string{}
+// interfaceInfo maps interface names to their addresses, link state and
+// whether they are virtual. Inside a container without host networking this
+// only sees the container's interfaces.
+func interfaceInfo(sysRoot string) map[string]IfaceInfo {
+	out := map[string]IfaceInfo{}
 	ifs, err := net.Interfaces()
 	if err != nil {
 		return out
 	}
 	for _, it := range ifs {
-		addrs, err := it.Addrs()
-		if err != nil {
-			continue
+		info := IfaceInfo{
+			Up:      it.Flags&net.FlagUp != 0,
+			Virtual: it.Flags&net.FlagLoopback != 0 || IsVirtualInterface(sysRoot, it.Name),
+			MTU:     it.MTU,
 		}
-		for _, a := range addrs {
-			out[it.Name] = append(out[it.Name], a.String())
+		if addrs, err := it.Addrs(); err == nil {
+			for _, a := range addrs {
+				info.Addresses = append(info.Addresses, a.String())
+			}
 		}
+		out[it.Name] = info
 	}
 	return out
 }

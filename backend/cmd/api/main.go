@@ -19,6 +19,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/edgicode/server-admin/backend/internal/config"
+	"github.com/edgicode/server-admin/backend/internal/ratelimit"
 	"github.com/edgicode/server-admin/backend/internal/status"
 	"github.com/edgicode/server-admin/backend/internal/store"
 	"github.com/edgicode/server-admin/backend/migrations"
@@ -73,6 +74,12 @@ type API struct {
 	pepper string
 	store  *store.Store
 	cfg    config.Monitoring
+	// adminToken guards dashboard routes when set (ADMIN_API_TOKEN). Only its
+	// peppered hash is compared, in constant time.
+	adminToken     string
+	adminTokenHash string
+	ingestLimit    *ratelimit.Limiter
+	authFailLimit  *ratelimit.Limiter
 }
 
 func (a *API) thresholds() status.Thresholds {
@@ -114,6 +121,16 @@ func main() {
 	if api.pepper == "" {
 		log.Fatal("AGENT_TOKEN_PEPPER is required")
 	}
+	api.ingestLimit = ratelimit.New(cfg.IngestRatePerSec, cfg.IngestBurst)
+	api.authFailLimit = ratelimit.New(cfg.AuthFailuresPerMin/60, cfg.AuthFailureBurst)
+	if t := os.Getenv("ADMIN_API_TOKEN"); t != "" {
+		if len(t) < 32 {
+			log.Fatal("ADMIN_API_TOKEN must be at least 32 characters")
+		}
+		api.adminToken, api.adminTokenHash = t, api.hashToken(t)
+	} else {
+		log.Printf("WARNING: ADMIN_API_TOKEN is not set; dashboard API routes are unauthenticated. Set it in production.")
+	}
 	if strings.EqualFold(os.Getenv("AUTO_MIGRATE"), "true") {
 		applied, err := migrations.Apply(ctx, db)
 		if err != nil {
@@ -130,21 +147,7 @@ func main() {
 		go api.maintenanceLoop(context.Background())
 	}
 
-	r := chi.NewRouter()
-	r.Use(middleware.RequestID, middleware.RealIP, middleware.Recoverer, middleware.Timeout(30*time.Second))
-	r.Use(api.cors)
-	r.Get("/healthz", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]string{"status": "ok"}) })
-	r.Route("/api/v1", func(r chi.Router) {
-		r.Get("/servers", api.listServers)
-		r.Post("/servers", api.createServer)
-		r.Get("/servers/{id}", api.getServer)
-		r.Post("/servers/{id}/enrollment-tokens", api.createEnrollmentToken)
-		r.Post("/agents/enroll", api.enrollAgent)
-		r.Post("/agents/heartbeat", api.heartbeat)
-		r.Get("/servers/{id}/metrics/latest", api.latestMetrics)
-		r.Get("/servers/{id}/metrics/history", api.historyMetrics)
-		r.Get("/servers/{id}/status", api.serverStatus)
-	})
+	r := api.routes()
 	addr := os.Getenv("HTTP_ADDR")
 	if addr == "" {
 		addr = ":8080"
@@ -152,6 +155,33 @@ func main() {
 	srv := &http.Server{Addr: addr, Handler: r, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
 	log.Printf("server-admin API listening on %s", addr)
 	log.Fatal(srv.ListenAndServe())
+}
+
+// routes builds the HTTP handler.
+func (a *API) routes() http.Handler {
+	r := chi.NewRouter()
+	r.Use(middleware.RequestID, middleware.RealIP, middleware.Recoverer, middleware.Timeout(30*time.Second))
+	r.Use(a.cors)
+	r.Get("/healthz", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]string{"status": "ok"}) })
+	r.Route("/api/v1", func(r chi.Router) {
+		// Agent routes: authenticated per request by the server's agent credential.
+		r.Post("/agents/enroll", a.enrollAgent)
+		r.Post("/agents/heartbeat", a.heartbeat)
+		// Dashboard routes: ADMIN_API_TOKEN when configured.
+		r.Group(func(r chi.Router) {
+			r.Use(a.requireAdmin)
+			r.Get("/servers", a.listServers)
+			r.Post("/servers", a.createServer)
+			r.Get("/servers/{id}", a.getServer)
+			r.Post("/servers/{id}/enrollment-tokens", a.createEnrollmentToken)
+			r.Get("/servers/{id}/agent-token", a.agentCredential)
+			r.Delete("/servers/{id}/agent-token", a.revokeAgentToken)
+			r.Get("/servers/{id}/metrics/latest", a.latestMetrics)
+			r.Get("/servers/{id}/metrics/history", a.historyMetrics)
+			r.Get("/servers/{id}/status", a.serverStatus)
+		})
+	})
+	return r
 }
 
 func (a *API) cors(next http.Handler) http.Handler {
@@ -162,8 +192,8 @@ func (a *API) cors(next http.Handler) http.Handler {
 			if strings.TrimSpace(candidate) != "" && origin == strings.TrimSpace(candidate) {
 				w.Header().Set("Access-Control-Allow-Origin", origin)
 				w.Header().Set("Vary", "Origin")
-				w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Agent-Token")
-				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+				w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Agent-Token, X-Server-ID")
+				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
 			}
 		}
 		if r.Method == http.MethodOptions {
@@ -231,17 +261,6 @@ func (a *API) getServer(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, s)
 }
 
-func (a *API) createEnrollmentToken(w http.ResponseWriter, r *http.Request) {
-	token := uuid.NewString() + "." + uuid.NewString()
-	hash := a.hashToken(token)
-	_, err := a.db.ExecContext(r.Context(), `UPDATE servers SET agent_token_hash=$1,status='pending' WHERE id=$2`, hash, chi.URLParam(r, "id"))
-	if err != nil {
-		writeError(w, 500, "database error")
-		return
-	}
-	writeJSON(w, 201, map[string]string{"token": token, "warning": "Copy this token now. It is not stored in plaintext."})
-}
-
 func (a *API) enrollAgent(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		ServerID string `json:"server_id"`
@@ -257,11 +276,16 @@ func (a *API) enrollAgent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 401, "invalid enrollment credentials")
 		return
 	}
+	if ok, wait := a.authFailLimit.Allow(clientKey(r)); !ok {
+		tooMany(w, wait, "too many failed authentication attempts")
+		return
+	}
 	stored, err := a.store.AgentTokenHash(r.Context(), in.ServerID)
 	if err != nil || !constantEqual(stored, a.hashToken(in.Token)) {
 		writeError(w, 401, "invalid enrollment credentials")
 		return
 	}
+	a.authFailLimit.Refund(clientKey(r))
 	_, err = a.db.ExecContext(r.Context(), `UPDATE servers SET os=COALESCE(NULLIF($1,''),os),last_seen=now() WHERE id=$2`, in.OS, in.ServerID)
 	if err != nil {
 		writeError(w, 500, "enrollment failed")

@@ -54,6 +54,23 @@ func (a *API) authenticateAgent(r *http.Request, bodyServerID string) (string, b
 }
 
 func (a *API) heartbeat(w http.ResponseWriter, r *http.Request) {
+	// Slow down credential guessing before doing any work for the caller.
+	ip := clientKey(r)
+	if ok, wait := a.authFailLimit.Allow(ip); !ok {
+		tooMany(w, wait, "too many failed authentication attempts")
+		return
+	}
+	// Agents >= 0.3 send X-Server-ID, so the credential can be checked before
+	// the body is parsed; unauthenticated callers never get the JSON decoder.
+	preAuthID := ""
+	if strings.TrimSpace(r.Header.Get("X-Server-ID")) != "" {
+		id, ok := a.authenticateAgent(r, "")
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "invalid agent credentials")
+			return
+		}
+		preAuthID = id
+	}
 	var hb telemetry.Heartbeat
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxHeartbeatBody))
 	if err := dec.Decode(&hb); err != nil {
@@ -65,9 +82,23 @@ func (a *API) heartbeat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid JSON payload")
 		return
 	}
-	serverID, ok := a.authenticateAgent(r, hb.ServerID)
-	if !ok {
+	serverID := preAuthID
+	if preAuthID == "" {
+		id, ok := a.authenticateAgent(r, hb.ServerID)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "invalid agent credentials")
+			return
+		}
+		serverID = id
+	} else if hb.ServerID != "" && hb.ServerID != preAuthID {
+		// The credential is valid for the header's server but the payload
+		// claims another one: an ownership violation.
 		writeError(w, http.StatusUnauthorized, "invalid agent credentials")
+		return
+	}
+	a.authFailLimit.Refund(ip)
+	if ok, wait := a.ingestLimit.Allow(serverID); !ok {
+		tooMany(w, wait, "heartbeat rate limit exceeded")
 		return
 	}
 	hb.ServerID = serverID

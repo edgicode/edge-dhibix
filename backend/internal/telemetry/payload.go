@@ -25,10 +25,18 @@ const (
 	MaxBytesPerSec = 1e12 // 8 Tbps; anything above is a corrupt counter
 )
 
+// CPU is total utilization plus an optional breakdown (agent >= 0.4).
+// Breakdown fields are nil when sent by older agents.
 type CPU struct {
-	UsagePercent float64   `json:"usage_percent"`
-	PerCore      []float64 `json:"per_core_percent,omitempty"`
-	Cores        int       `json:"cores"`
+	UsagePercent  float64   `json:"usage_percent"`
+	UserPercent   *float64  `json:"user_percent,omitempty"`
+	SystemPercent *float64  `json:"system_percent,omitempty"`
+	IOWaitPercent *float64  `json:"iowait_percent,omitempty"`
+	StealPercent  *float64  `json:"steal_percent,omitempty"`
+	IdlePercent   *float64  `json:"idle_percent,omitempty"`
+	PerCore       []float64 `json:"per_core_percent,omitempty"`
+	Cores         int       `json:"cores"`
+	SampleSeconds float64   `json:"sample_seconds,omitempty"`
 }
 
 type Memory struct {
@@ -59,16 +67,22 @@ type Disk struct {
 }
 
 type Interface struct {
-	Name          string   `json:"name"`
-	Addresses     []string `json:"addresses,omitempty"`
-	RxBytes       uint64   `json:"rx_bytes"`
-	RxPackets     uint64   `json:"rx_packets"`
-	RxErrors      uint64   `json:"rx_errors"`
-	TxBytes       uint64   `json:"tx_bytes"`
-	TxPackets     uint64   `json:"tx_packets"`
-	TxErrors      uint64   `json:"tx_errors"`
-	RxBytesPerSec float64  `json:"rx_bytes_per_sec"`
-	TxBytesPerSec float64  `json:"tx_bytes_per_sec"`
+	Name      string   `json:"name"`
+	Addresses []string `json:"addresses,omitempty"`
+	Up        bool     `json:"up"`
+	// Virtual marks loopback/bridge/veth/tunnel interfaces (agent >= 0.4).
+	Virtual         bool    `json:"virtual"`
+	MTU             int     `json:"mtu,omitempty"`
+	RxBytes         uint64  `json:"rx_bytes"`
+	RxPackets       uint64  `json:"rx_packets"`
+	RxErrors        uint64  `json:"rx_errors"`
+	TxBytes         uint64  `json:"tx_bytes"`
+	TxPackets       uint64  `json:"tx_packets"`
+	TxErrors        uint64  `json:"tx_errors"`
+	RxBytesPerSec   float64 `json:"rx_bytes_per_sec"`
+	TxBytesPerSec   float64 `json:"tx_bytes_per_sec"`
+	RxPacketsPerSec float64 `json:"rx_packets_per_sec"`
+	TxPacketsPerSec float64 `json:"tx_packets_per_sec"`
 }
 
 // UnmarshalJSON also accepts the CamelCase counter keys sent by agent 0.2.x.
@@ -102,11 +116,19 @@ func (it *Interface) UnmarshalJSON(b []byte) error {
 }
 
 type Network struct {
-	Interfaces    []Interface `json:"interfaces"`
-	RxBytesPerSec float64     `json:"rx_bytes_per_sec"`
-	TxBytesPerSec float64     `json:"tx_bytes_per_sec"`
-	RateValid     bool        `json:"rate_valid"`
+	Interfaces      []Interface `json:"interfaces"`
+	RxBytesPerSec   float64     `json:"rx_bytes_per_sec"`
+	TxBytesPerSec   float64     `json:"tx_bytes_per_sec"`
+	RxPacketsPerSec float64     `json:"rx_packets_per_sec"`
+	TxPacketsPerSec float64     `json:"tx_packets_per_sec"`
+	// TotalsScope is "physical" or "all_non_loopback"; empty for old agents.
+	TotalsScope     string  `json:"totals_scope,omitempty"`
+	IntervalSeconds float64 `json:"interval_seconds,omitempty"`
+	RateValid       bool    `json:"rate_valid"`
 }
+
+// MaxPacketsPerSec bounds packet rates (well above any real NIC).
+const MaxPacketsPerSec = 1e10
 
 type System struct {
 	Hostname      string  `json:"hostname"`
@@ -273,8 +295,20 @@ func (v *validator) usage(name string, total, used, avail uint64) {
 	}
 }
 
+func (v *validator) optPct(name string, x *float64) {
+	if x != nil {
+		v.pct(name, *x)
+	}
+}
+
 func (v *validator) snapshot(s *Snapshot) {
 	v.pct("cpu.usage_percent", s.CPU.UsagePercent)
+	v.optPct("cpu.user_percent", s.CPU.UserPercent)
+	v.optPct("cpu.system_percent", s.CPU.SystemPercent)
+	v.optPct("cpu.iowait_percent", s.CPU.IOWaitPercent)
+	v.optPct("cpu.steal_percent", s.CPU.StealPercent)
+	v.optPct("cpu.idle_percent", s.CPU.IdlePercent)
+	v.nonneg("cpu.sample_seconds", s.CPU.SampleSeconds, 3600)
 	if s.CPU.Cores < 0 || s.CPU.Cores > MaxCores {
 		v.add("cpu.cores out of range")
 	}
@@ -338,7 +372,20 @@ func (v *validator) snapshot(s *Snapshot) {
 			}
 			v.nonneg(n+".rx_bytes_per_sec", it.RxBytesPerSec, MaxBytesPerSec)
 			v.nonneg(n+".tx_bytes_per_sec", it.TxBytesPerSec, MaxBytesPerSec)
+			v.nonneg(n+".rx_packets_per_sec", it.RxPacketsPerSec, MaxPacketsPerSec)
+			v.nonneg(n+".tx_packets_per_sec", it.TxPacketsPerSec, MaxPacketsPerSec)
+			if it.MTU < 0 || it.MTU > 1<<20 {
+				v.add(n + ".mtu out of range")
+			}
 		}
+	}
+	v.nonneg("network.rx_packets_per_sec", s.Network.RxPacketsPerSec, MaxPacketsPerSec)
+	v.nonneg("network.tx_packets_per_sec", s.Network.TxPacketsPerSec, MaxPacketsPerSec)
+	v.nonneg("network.interval_seconds", s.Network.IntervalSeconds, 86400)
+	switch s.Network.TotalsScope {
+	case "", "physical", "all_non_loopback":
+	default:
+		v.add("network.totals_scope must be physical or all_non_loopback")
 	}
 	v.nonneg("network.rx_bytes_per_sec", s.Network.RxBytesPerSec, MaxBytesPerSec)
 	v.nonneg("network.tx_bytes_per_sec", s.Network.TxBytesPerSec, MaxBytesPerSec)

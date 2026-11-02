@@ -74,10 +74,10 @@ func (s *Store) Ingest(ctx context.Context, serverID, agentVersion string, snap 
 	if snap.Errors == nil {
 		errsJSON = []byte("[]")
 	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO system_metrics(server_id,collected_at,received_at,load1,load5,load15,logical_cores,uptime_seconds,boot_time,net_rx_bytes_per_sec,net_tx_bytes_per_sec,net_rate_valid,collection_errors)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT DO NOTHING`,
+	res, err := tx.ExecContext(ctx, `INSERT INTO system_metrics(server_id,collected_at,received_at,load1,load5,load15,logical_cores,uptime_seconds,boot_time,net_rx_bytes_per_sec,net_tx_bytes_per_sec,net_rate_valid,collection_errors,net_totals_scope)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) ON CONFLICT DO NOTHING`,
 		serverID, snap.CollectedAt, receivedAt, sy.Load1, sy.Load5, sy.Load15, sy.LogicalCores, i64(sy.UptimeSeconds), boot,
-		snap.Network.RxBytesPerSec, snap.Network.TxBytesPerSec, snap.Network.RateValid, string(errsJSON))
+		snap.Network.RxBytesPerSec, snap.Network.TxBytesPerSec, snap.Network.RateValid, string(errsJSON), snap.Network.TotalsScope)
 	if err != nil {
 		return false, fmt.Errorf("system_metrics: %w", err)
 	}
@@ -96,8 +96,9 @@ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT DO NOTHING`,
 		if snap.CPU.PerCore == nil {
 			pc = []byte("[]")
 		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO cpu_metrics(server_id,collected_at,usage_percent,cores,per_core_percent) VALUES($1,$2,$3,$4,$5)`,
-			serverID, snap.CollectedAt, snap.CPU.UsagePercent, snap.CPU.Cores, string(pc)); err != nil {
+		c := snap.CPU
+		if _, err = tx.ExecContext(ctx, `INSERT INTO cpu_metrics(server_id,collected_at,usage_percent,cores,per_core_percent,user_percent,system_percent,iowait_percent,steal_percent) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+			serverID, snap.CollectedAt, c.UsagePercent, c.Cores, string(pc), c.UserPercent, c.SystemPercent, c.IOWaitPercent, c.StealPercent); err != nil {
 			return false, fmt.Errorf("cpu_metrics: %w", err)
 		}
 	}
@@ -127,8 +128,9 @@ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT DO NOTHING`,
 			if it.Addresses == nil {
 				addrs = []byte("[]")
 			}
-			if _, err = tx.ExecContext(ctx, `INSERT INTO network_metrics(server_id,collected_at,interface,addresses,rx_bytes,tx_bytes,rx_packets,tx_packets,rx_errors,tx_errors,rx_bytes_per_sec,tx_bytes_per_sec) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
-				serverID, snap.CollectedAt, it.Name, string(addrs), i64(it.RxBytes), i64(it.TxBytes), i64(it.RxPackets), i64(it.TxPackets), i64(it.RxErrors), i64(it.TxErrors), it.RxBytesPerSec, it.TxBytesPerSec); err != nil {
+			if _, err = tx.ExecContext(ctx, `INSERT INTO network_metrics(server_id,collected_at,interface,addresses,rx_bytes,tx_bytes,rx_packets,tx_packets,rx_errors,tx_errors,rx_bytes_per_sec,tx_bytes_per_sec,is_virtual,link_up,rx_packets_per_sec,tx_packets_per_sec) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+				serverID, snap.CollectedAt, it.Name, string(addrs), i64(it.RxBytes), i64(it.TxBytes), i64(it.RxPackets), i64(it.TxPackets), i64(it.RxErrors), i64(it.TxErrors), it.RxBytesPerSec, it.TxBytesPerSec,
+				it.Virtual, it.Up, it.RxPacketsPerSec, it.TxPacketsPerSec); err != nil {
 				return false, fmt.Errorf("network_metrics: %w", err)
 			}
 		}
@@ -203,6 +205,9 @@ type Point struct {
 	TxMax    *float64  `json:"tx_bytes_per_sec_max"`
 	Load1Avg *float64  `json:"load1_avg"`
 	Load1Max *float64  `json:"load1_max"`
+	// IOWait is NULL for buckets containing only pre-0.4 agent samples.
+	IOWaitAvg *float64 `json:"iowait_avg"`
+	IOWaitMax *float64 `json:"iowait_max"`
 }
 
 // DiskPoint is per-mount usage over time (raw ranges only).
@@ -227,13 +232,13 @@ const rawJoin = `SELECT s.server_id, s.collected_at,
   (SELECT max(d.used_percent) FROM disk_metrics d WHERE d.server_id=s.server_id AND d.collected_at=s.collected_at) AS disk,
   CASE WHEN s.net_rate_valid THEN s.net_rx_bytes_per_sec END AS rx,
   CASE WHEN s.net_rate_valid THEN s.net_tx_bytes_per_sec END AS tx,
-  s.load1
+  s.load1, c.iowait_percent AS iowait
  FROM system_metrics s
  LEFT JOIN cpu_metrics c ON c.server_id=s.server_id AND c.collected_at=s.collected_at
  LEFT JOIN memory_metrics m ON m.server_id=s.server_id AND m.collected_at=s.collected_at
  LEFT JOIN swap_metrics sw ON sw.server_id=s.server_id AND sw.collected_at=s.collected_at`
 
-const aggCols = `count(*), avg(cpu), max(cpu), avg(mem), max(mem), avg(swap), max(swap), max(disk), avg(rx), max(rx), avg(tx), max(tx), avg(load1), max(load1)`
+const aggCols = `count(*), avg(cpu), max(cpu), avg(mem), max(mem), avg(swap), max(swap), max(disk), avg(rx), max(rx), avg(tx), max(tx), avg(load1), max(load1), avg(iowait), max(iowait)`
 
 // HistoryMetrics returns bucketed history according to plan p.
 func (s *Store) HistoryMetrics(ctx context.Context, serverID string, p Plan) (History, error) {
@@ -249,7 +254,8 @@ func (s *Store) HistoryMetrics(ctx context.Context, serverID string, p Plan) (Hi
   max(disk_max),
   sum(rx_avg*samples)/NULLIF(sum(samples) FILTER (WHERE rx_avg IS NOT NULL),0), max(rx_max),
   sum(tx_avg*samples)/NULLIF(sum(samples) FILTER (WHERE tx_avg IS NOT NULL),0), max(tx_max),
-  sum(load1_avg*samples)/NULLIF(sum(samples) FILTER (WHERE load1_avg IS NOT NULL),0), max(load1_max)
+  sum(load1_avg*samples)/NULLIF(sum(samples) FILTER (WHERE load1_avg IS NOT NULL),0), max(load1_max),
+  sum(iowait_avg*samples)/NULLIF(sum(samples) FILTER (WHERE iowait_avg IS NOT NULL),0), max(iowait_max)
  FROM metrics_rollup_5m WHERE server_id=$1 AND bucket >= $3 AND bucket < $4 GROUP BY 1 ORDER BY 1`
 	} else {
 		h.Source = "raw"
@@ -263,7 +269,7 @@ func (s *Store) HistoryMetrics(ctx context.Context, serverID string, p Plan) (Hi
 	defer rows.Close()
 	for rows.Next() {
 		var pt Point
-		var v [13]sql.NullFloat64
+		var v [15]sql.NullFloat64
 		dst := []any{&pt.T, &pt.Samples}
 		for i := range v {
 			dst = append(dst, &v[i])
@@ -280,6 +286,7 @@ func (s *Store) HistoryMetrics(ctx context.Context, serverID string, p Plan) (Hi
 		}
 		pt.CPUAvg, pt.CPUMax, pt.MemAvg, pt.MemMax, pt.SwapAvg, pt.SwapMax, pt.DiskMax = f(v[0]), f(v[1]), f(v[2]), f(v[3]), f(v[4]), f(v[5]), f(v[6])
 		pt.RxAvg, pt.RxMax, pt.TxAvg, pt.TxMax, pt.Load1Avg, pt.Load1Max = f(v[7]), f(v[8]), f(v[9]), f(v[10]), f(v[11]), f(v[12])
+		pt.IOWaitAvg, pt.IOWaitMax = f(v[13]), f(v[14])
 		h.Points = append(h.Points, pt)
 	}
 	if err := rows.Err(); err != nil {

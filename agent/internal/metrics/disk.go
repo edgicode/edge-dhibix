@@ -38,6 +38,7 @@ var pseudoFS = map[string]bool{
 	"bpf": true, "autofs": true, "binfmt_misc": true, "rpc_pipefs": true, "nsfs": true,
 	"ramfs": true, "squashfs": true, "overlay": true, "efivarfs": true, "selinuxfs": true,
 	"fuse.lxcfs": true, "fuse.gvfsd-fuse": true, "fuse.portal": true, "devfs": true, "iso9660": true,
+	"erofs": true, "cramfs": true, "udf": true,
 }
 
 // networkFS have no /dev device but do represent real storage.

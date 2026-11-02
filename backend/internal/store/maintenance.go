@@ -59,20 +59,20 @@ func (s *Store) RunMaintenance(ctx context.Context, cfg config.Monitoring, now t
 
 	rawCut := now.Add(-cfg.RawRetention)
 	for _, t := range RawTables {
-		r, err := conn.ExecContext(ctx, `DELETE FROM `+t+` WHERE collected_at < $1`, rawCut)
+		n, err := deleteBatched(ctx, conn, t, "collected_at", rawCut)
 		if err != nil {
 			return res, fmt.Errorf("retention %s: %w", t, err)
 		}
-		res.Deleted[t], _ = r.RowsAffected()
+		res.Deleted[t] = n
 	}
-	r, err := conn.ExecContext(ctx, `DELETE FROM metrics_rollup_5m WHERE bucket < $1`, now.Add(-cfg.RollupRetention))
+	n, err := deleteBatched(ctx, conn, "metrics_rollup_5m", "bucket", now.Add(-cfg.RollupRetention))
 	if err != nil {
 		return res, fmt.Errorf("retention rollup: %w", err)
 	}
-	res.Deleted["metrics_rollup_5m"], _ = r.RowsAffected()
+	res.Deleted["metrics_rollup_5m"] = n
 
 	// Persist derived status for consumers that read the column directly.
-	r, err = conn.ExecContext(ctx, `UPDATE servers SET status = CASE
+	r, err := conn.ExecContext(ctx, `UPDATE servers SET status = CASE
    WHEN last_seen IS NULL THEN $1
    WHEN last_seen >= $4::timestamptz - $5::interval THEN $2
    WHEN last_seen >= $4::timestamptz - $6::interval THEN $3
@@ -90,6 +90,30 @@ func (s *Store) RunMaintenance(ctx context.Context, cfg config.Monitoring, now t
 	return res, nil
 }
 
+// RetentionBatch bounds rows removed per DELETE so retention never holds
+// long locks or produces huge WAL bursts on large tables.
+const RetentionBatch = 20000
+
+// deleteBatched removes rows older than cut in batches. table and col are
+// package constants, never user input.
+func deleteBatched(ctx context.Context, conn *sql.Conn, table, col string, cut time.Time) (int64, error) {
+	var total int64
+	for {
+		r, err := conn.ExecContext(ctx, `DELETE FROM `+table+` WHERE ctid = ANY(ARRAY(SELECT ctid FROM `+table+` WHERE `+col+` < $1 LIMIT $2))`, cut, RetentionBatch)
+		if err != nil {
+			return total, err
+		}
+		n, _ := r.RowsAffected()
+		total += n
+		if n < RetentionBatch {
+			return total, nil
+		}
+		if err := ctx.Err(); err != nil {
+			return total, err
+		}
+	}
+}
+
 func interval(d time.Duration) string { return fmt.Sprintf("%d milliseconds", d.Milliseconds()) }
 
 // Rollup aggregates raw samples in [from, to) into metrics_rollup_5m.
@@ -103,7 +127,7 @@ func (s *Store) Rollup(ctx context.Context, from, to time.Time) (int64, error) {
 }
 
 func rollup(ctx context.Context, conn *sql.Conn, from, to time.Time) (int64, error) {
-	r, err := conn.ExecContext(ctx, `INSERT INTO metrics_rollup_5m(server_id,bucket,samples,cpu_avg,cpu_max,mem_avg,mem_max,swap_avg,swap_max,disk_max,rx_avg,rx_max,tx_avg,tx_max,load1_avg,load1_max)
+	r, err := conn.ExecContext(ctx, `INSERT INTO metrics_rollup_5m(server_id,bucket,samples,cpu_avg,cpu_max,mem_avg,mem_max,swap_avg,swap_max,disk_max,rx_avg,rx_max,tx_avg,tx_max,load1_avg,load1_max,iowait_avg,iowait_max)
 SELECT server_id, date_bin('5 minutes', collected_at, TIMESTAMPTZ '2000-01-01'), `+aggCols+`
  FROM (`+rawJoin+` WHERE s.collected_at >= $1 AND s.collected_at < $2) x
  GROUP BY 1,2
@@ -111,7 +135,8 @@ ON CONFLICT (server_id,bucket) DO UPDATE SET samples=EXCLUDED.samples,
  cpu_avg=EXCLUDED.cpu_avg, cpu_max=EXCLUDED.cpu_max, mem_avg=EXCLUDED.mem_avg, mem_max=EXCLUDED.mem_max,
  swap_avg=EXCLUDED.swap_avg, swap_max=EXCLUDED.swap_max, disk_max=EXCLUDED.disk_max,
  rx_avg=EXCLUDED.rx_avg, rx_max=EXCLUDED.rx_max, tx_avg=EXCLUDED.tx_avg, tx_max=EXCLUDED.tx_max,
- load1_avg=EXCLUDED.load1_avg, load1_max=EXCLUDED.load1_max`, from, to)
+ load1_avg=EXCLUDED.load1_avg, load1_max=EXCLUDED.load1_max,
+ iowait_avg=EXCLUDED.iowait_avg, iowait_max=EXCLUDED.iowait_max`, from, to)
 	if err != nil {
 		return 0, err
 	}

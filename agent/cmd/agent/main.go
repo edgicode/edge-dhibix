@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -19,7 +20,7 @@ import (
 )
 
 // Version is overridable at build time with -ldflags "-X main.Version=...".
-var Version = "0.3.0"
+var Version = "0.4.0"
 
 // SchemaVersion of the structured telemetry payload understood by the API.
 const SchemaVersion = 2
@@ -28,7 +29,13 @@ type Config struct {
 	API, Token, ServerID string
 	ProcRoot, HostRoot   string
 	Interval             time.Duration
+	// BacklogSize bounds how many undelivered reports are kept for replay.
+	BacklogSize int
 }
+
+// flushPerTick bounds how many backlogged reports are replayed per interval,
+// staying well inside the API's per-server ingestion rate limit.
+const flushPerTick = 30
 
 // Report is the heartbeat payload. The flat fields are kept for backwards
 // compatibility with API versions that predate structured telemetry; Metrics
@@ -57,18 +64,26 @@ func loadConfig() Config {
 		apiURL = "https://server-api.edgicode.com"
 	}
 	cfg := Config{
-		API:      strings.TrimRight(apiURL, "/"),
-		Token:    os.Getenv("AGENT_TOKEN"),
-		ServerID: os.Getenv("SERVER_ID"),
-		ProcRoot: os.Getenv("HOST_PROC"),
-		HostRoot: os.Getenv("HOST_ROOT"),
-		Interval: 15 * time.Second,
+		API:         strings.TrimRight(apiURL, "/"),
+		Token:       os.Getenv("AGENT_TOKEN"),
+		ServerID:    os.Getenv("SERVER_ID"),
+		ProcRoot:    os.Getenv("HOST_PROC"),
+		HostRoot:    os.Getenv("HOST_ROOT"),
+		Interval:    15 * time.Second,
+		BacklogSize: 240,
 	}
 	if v := os.Getenv("REPORT_INTERVAL"); v != "" {
 		if d, e := time.ParseDuration(v); e == nil && d >= 5*time.Second {
 			cfg.Interval = d
 		} else {
 			log.Printf("ignoring REPORT_INTERVAL=%q (minimum 5s)", v)
+		}
+	}
+	if v := os.Getenv("BACKLOG_SIZE"); v != "" {
+		if n, e := strconv.Atoi(v); e == nil && n >= 1 && n <= 10000 {
+			cfg.BacklogSize = n
+		} else {
+			log.Printf("ignoring BACKLOG_SIZE=%q (1-10000)", v)
 		}
 	}
 	return cfg
@@ -92,13 +107,22 @@ func main() {
 	col := metrics.NewCollector(cfg.ProcRoot, cfg.HostRoot)
 	client := &http.Client{Timeout: 10 * time.Second}
 
+	backlog := NewBacklog(cfg.BacklogSize)
+	deliver := func(r Report) error { return send(ctx, client, cfg, r) }
+
 	tick := func() {
 		r := buildReport(cfg.ServerID, col.Collect())
 		for _, e := range r.Metrics.Errors {
 			log.Printf("collection warning: %s", e)
 		}
-		if err := send(ctx, client, cfg, r); err != nil {
-			log.Printf("report failed: %v", err)
+		// Reports are always delivered oldest-first so the API sees samples in
+		// chronological order; the new sample joins the end of the backlog.
+		backlog.Push(r)
+		sent, err := backlog.Flush(deliver, flushPerTick)
+		if err != nil {
+			log.Printf("report failed (%d queued, %d dropped): %v", backlog.Len(), backlog.Dropped, err)
+		} else if sent > 1 {
+			log.Printf("delivered %d queued reports", sent)
 		}
 	}
 
@@ -159,7 +183,12 @@ func send(ctx context.Context, c *http.Client, cfg Config, r Report) error {
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return fmt.Errorf("API returned %s: %s", resp.Status, strings.TrimSpace(string(msg)))
+		err := fmt.Errorf("API returned %s: %s", resp.Status, strings.TrimSpace(string(msg)))
+		if !retryable(resp.StatusCode) {
+			log.Printf("dropping report collected at %s: %v", r.CollectedAt.Format(time.RFC3339), err)
+			return &permanentError{status: resp.StatusCode}
+		}
+		return err
 	}
 	return nil
 }
