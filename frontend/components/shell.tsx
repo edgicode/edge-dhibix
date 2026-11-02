@@ -1,23 +1,33 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import Link from "next/link";
-import { Menu, X, LogOut, KeyRound, User as UserIcon } from "lucide-react";
+import {
+  Menu,
+  X,
+  LogOut,
+  Settings as SettingsIcon,
+  User as UserIcon,
+  ChevronDown,
+} from "lucide-react";
 import { Sidebar } from "./sidebar";
 import { useAuth } from "./auth-guard";
 
 export function Shell({ children }: { children: React.ReactNode }) {
   const [open, setOpen] = useState(false);
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const dropdownRef = useRef<HTMLDivElement>(null);
   const path = usePathname();
   const { user, logout } = useAuth();
 
-  // Close the drawer whenever the route changes.
+  // Close drawer and dropdown whenever route changes
   useEffect(() => {
     setOpen(false);
+    setDropdownOpen(false);
   }, [path]);
 
-  // Lock background scroll and allow Escape to close while the drawer is open.
+  // Lock background scroll and allow Escape to close while drawer is open
   useEffect(() => {
     if (!open) return;
     const prev = document.body.style.overflow;
@@ -32,9 +42,35 @@ export function Shell({ children }: { children: React.ReactNode }) {
     };
   }, [open]);
 
+  // Close dropdown on click outside or Escape
+  useEffect(() => {
+    if (!dropdownOpen) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+        setDropdownOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setDropdownOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [dropdownOpen]);
+
   const initials = user
-    ? `${user.given_name?.[0] || ""}${user.surname?.[0] || ""}`.toUpperCase() || user.username.slice(0, 2).toUpperCase()
+    ? `${user.given_name?.[0] || ""}${user.surname?.[0] || ""}`.toUpperCase() ||
+      user.username.slice(0, 2).toUpperCase()
     : "AD";
+
+  const fullName = user
+    ? `${user.given_name || ""} ${user.surname || ""}`.trim() || user.username
+    : "";
 
   return (
     <div className="shell">
@@ -59,41 +95,78 @@ export function Shell({ children }: { children: React.ReactNode }) {
             </div>
           </div>
 
-          <div className="topbar-user">
+          <div className="topbar-user" ref={dropdownRef}>
             {user ? (
-              <div className="user-profile-badge">
-                <div className="user-avatar" title={`Signed in as ${user.email}`}>
-                  {initials}
-                </div>
-                <div className="user-info-text">
-                  <div className="user-name-row">
-                    <span className="user-name">
-                      {user.given_name} {user.surname}
-                    </span>
-                    <span className="user-role-pill">
-                      {user.role === "super_admin" ? "Super Admin" : "Admin"}
-                    </span>
+              <div className="profile-menu-wrapper">
+                <button
+                  type="button"
+                  className={`profile-trigger ${dropdownOpen ? "active" : ""}`}
+                  onClick={() => setDropdownOpen((prev) => !prev)}
+                  aria-expanded={dropdownOpen}
+                  aria-haspopup="true"
+                  aria-label="User profile menu"
+                >
+                  <div className="user-avatar" title={`Signed in as ${user.email}`}>
+                    {initials}
                   </div>
-                  <div className="user-username muted">@{user.username}</div>
-                </div>
+                  <div className="profile-trigger-info">
+                    <span className="profile-trigger-name">{fullName}</span>
+                    <span className="profile-trigger-email">{user.email}</span>
+                  </div>
+                  <ChevronDown
+                    size={14}
+                    className={`profile-trigger-chevron ${dropdownOpen ? "rotated" : ""}`}
+                  />
+                </button>
 
-                <div className="user-actions">
-                  <Link
-                    href="/auth/change-password"
-                    className="icon-action-btn"
-                    title="Change password"
-                  >
-                    <KeyRound size={15} />
-                  </Link>
-                  <button
-                    type="button"
-                    className="icon-action-btn danger"
-                    onClick={() => logout()}
-                    title="Sign out"
-                  >
-                    <LogOut size={15} />
-                  </button>
-                </div>
+                {dropdownOpen && (
+                  <div className="profile-dropdown" role="menu">
+                    <div className="profile-dropdown-header">
+                      <div className="profile-dropdown-name">{fullName}</div>
+                      <div className="profile-dropdown-email">{user.email}</div>
+                      <div className="profile-dropdown-badge">
+                        {user.role === "super_admin" ? "Super Admin" : "Admin"}
+                      </div>
+                    </div>
+
+                    <div className="profile-dropdown-list">
+                      <Link
+                        href="/user/profile"
+                        role="menuitem"
+                        className="profile-dropdown-item"
+                        onClick={() => setDropdownOpen(false)}
+                      >
+                        <UserIcon size={16} />
+                        <span>Profile</span>
+                      </Link>
+
+                      <Link
+                        href="/user/settings"
+                        role="menuitem"
+                        className="profile-dropdown-item"
+                        onClick={() => setDropdownOpen(false)}
+                      >
+                        <SettingsIcon size={16} />
+                        <span>Settings</span>
+                      </Link>
+
+                      <div className="profile-dropdown-divider" />
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="profile-dropdown-item danger"
+                        onClick={() => {
+                          setDropdownOpen(false);
+                          logout();
+                        }}
+                      >
+                        <LogOut size={16} />
+                        <span>Sign out</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             ) : (
               <Link href="/auth" className="btn secondary" style={{ padding: "6px 12px", fontSize: 12 }}>

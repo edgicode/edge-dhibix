@@ -428,3 +428,196 @@ html,body { max-width:100%; overflow-x:hidden; }
     transform: rotate(360deg);
   }
 }
+
+/* ---------- Responsive Topbar Profile & Dropdown ---------- */
+.topbar-user {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.profile-menu-wrapper {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.profile-trigger {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 10px 4px 4px;
+  background: #0d1727;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  color: inherit;
+  font: inherit;
+}
+
+.profile-trigger:hover,
+.profile-trigger.active {
+  background: #142238;
+  border-color: #335994;
+}
+
+.profile-trigger-info {
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  line-height: 1.25;
+}
+
+.profile-trigger-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: #fff;
+  white-space: nowrap;
+}
+
+.profile-trigger-email {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.profile-trigger-chevron {
+  color: var(--muted);
+  transition: transform 0.15s ease;
+  margin-right: 2px;
+}
+
+.profile-trigger-chevron.rotated {
+  transform: rotate(180deg);
+}
+
+/* Dropdown Menu */
+.profile-dropdown {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  min-width: 240px;
+  background: #0d1727;
+  border: 1px solid #233857;
+  border-radius: 12px;
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.04);
+  z-index: 100;
+  overflow: hidden;
+  animation: dropdownFade 0.15s ease-out;
+}
+
+@keyframes dropdownFade {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.profile-dropdown-header {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+  background: #08101a;
+}
+
+.profile-dropdown-name {
+  font-size: 13px;
+  font-weight: 700;
+  color: #fff;
+  line-height: 1.3;
+}
+
+.profile-dropdown-email {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 2px;
+  word-break: break-all;
+}
+
+.profile-dropdown-badge {
+  display: inline-block;
+  margin-top: 6px;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 99px;
+  background: #27163c;
+  color: #cd9aff;
+  border: 1px solid #4a2973;
+}
+
+.profile-dropdown-list {
+  padding: 6px 0;
+  margin: 0;
+}
+
+.profile-dropdown-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 14px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #d0dbe9;
+  text-decoration: none;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.12s ease, color 0.12s ease;
+  box-sizing: border-box;
+}
+
+.profile-dropdown-item:hover {
+  background: #15243b;
+  color: #fff;
+}
+
+.profile-dropdown-item.danger {
+  color: #ff6e7f;
+}
+
+.profile-dropdown-item.danger:hover {
+  background: #391419;
+  color: #ff8e9b;
+}
+
+.profile-dropdown-divider {
+  height: 1px;
+  background: var(--line);
+  margin: 4px 0;
+}
+
+/* Small devices (phones/tablets under 768px):
+   Show profile circle ONLY in header; when tapped shows drop-down having name and email, settings, profile, sign out in red */
+@media (max-width: 767px) {
+  .profile-trigger {
+    padding: 0;
+    background: transparent;
+    border: none;
+    box-shadow: none;
+  }
+  .profile-trigger:hover,
+  .profile-trigger.active {
+    background: transparent;
+    border: none;
+  }
+  .profile-trigger-info {
+    display: none !important;
+  }
+  .profile-trigger-chevron {
+    display: none !important;
+  }
+  .profile-dropdown {
+    right: 0;
+    min-width: 220px;
+  }
+}
