@@ -221,7 +221,7 @@ export default function PasskeySetupPage() {
                     <div>
                       <div style={{ fontWeight: 600, fontSize: 14, color: "#fff" }}>{pk.name}</div>
                       <div className="muted" style={{ fontSize: 11, marginTop: 2 }}>
-                        Added {new Date(pk.createdAt).toLocaleDateString()} • {pk.algorithm} • ID: <span className="mono">{pk.id.slice(0, 16)}...</span>
+                        Added {new Date(pk.createdAt).toLocaleDateString()}
                       </div>
                     </div>
                   </div>
