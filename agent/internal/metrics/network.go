@@ -11,7 +11,12 @@ import (
 
 // NetCounters are cumulative counters from /proc/net/dev.
 type NetCounters struct {
-	RxBytes, RxPackets, RxErrors, TxBytes, TxPackets, TxErrors uint64
+	RxBytes   uint64 `json:"rx_bytes"`
+	RxPackets uint64 `json:"rx_packets"`
+	RxErrors  uint64 `json:"rx_errors"`
+	TxBytes   uint64 `json:"tx_bytes"`
+	TxPackets uint64 `json:"tx_packets"`
+	TxErrors  uint64 `json:"tx_errors"`
 }
 
 // ParseNetDev parses /proc/net/dev keyed by interface name.

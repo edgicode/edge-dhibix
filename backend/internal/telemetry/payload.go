@@ -2,6 +2,7 @@
 package telemetry
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -60,14 +61,44 @@ type Disk struct {
 type Interface struct {
 	Name          string   `json:"name"`
 	Addresses     []string `json:"addresses,omitempty"`
-	RxBytes       uint64   `json:"RxBytes"`
-	RxPackets     uint64   `json:"RxPackets"`
-	RxErrors      uint64   `json:"RxErrors"`
-	TxBytes       uint64   `json:"TxBytes"`
-	TxPackets     uint64   `json:"TxPackets"`
-	TxErrors      uint64   `json:"TxErrors"`
+	RxBytes       uint64   `json:"rx_bytes"`
+	RxPackets     uint64   `json:"rx_packets"`
+	RxErrors      uint64   `json:"rx_errors"`
+	TxBytes       uint64   `json:"tx_bytes"`
+	TxPackets     uint64   `json:"tx_packets"`
+	TxErrors      uint64   `json:"tx_errors"`
 	RxBytesPerSec float64  `json:"rx_bytes_per_sec"`
 	TxBytesPerSec float64  `json:"tx_bytes_per_sec"`
+}
+
+// UnmarshalJSON also accepts the CamelCase counter keys sent by agent 0.2.x.
+func (it *Interface) UnmarshalJSON(b []byte) error {
+	type plain Interface
+	var v struct {
+		plain
+		LRxBytes   *uint64 `json:"RxBytes"`
+		LRxPackets *uint64 `json:"RxPackets"`
+		LRxErrors  *uint64 `json:"RxErrors"`
+		LTxBytes   *uint64 `json:"TxBytes"`
+		LTxPackets *uint64 `json:"TxPackets"`
+		LTxErrors  *uint64 `json:"TxErrors"`
+	}
+	if err := json.Unmarshal(b, &v); err != nil {
+		return err
+	}
+	*it = Interface(v.plain)
+	pick := func(dst *uint64, legacy *uint64) {
+		if *dst == 0 && legacy != nil {
+			*dst = *legacy
+		}
+	}
+	pick(&it.RxBytes, v.LRxBytes)
+	pick(&it.RxPackets, v.LRxPackets)
+	pick(&it.RxErrors, v.LRxErrors)
+	pick(&it.TxBytes, v.LTxBytes)
+	pick(&it.TxPackets, v.LTxPackets)
+	pick(&it.TxErrors, v.LTxErrors)
+	return nil
 }
 
 type Network struct {
