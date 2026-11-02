@@ -5,8 +5,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
-	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -25,50 +23,6 @@ func userFromContext(ctx context.Context) *store.User {
 	if u, ok := ctx.Value(userContextKey).(*store.User); ok {
 		return u
 	}
-	return nil
-}
-
-// seedSuperAdmin verifies if the default super admin account exists, and creates it if missing.
-func (a *API) seedSuperAdmin(ctx context.Context) error {
-	exists, err := a.store.SuperAdminExists(ctx)
-	if err != nil {
-		return fmt.Errorf("checking super admin existence: %w", err)
-	}
-	if exists {
-		log.Printf("Super admin exists; skipping seeding")
-		return nil
-	}
-
-	// Super admin specification:
-	// Work email: mahmood.kaliika@edgicode.com
-	// Username: mood810
-	// Password: Strong@123 (marked as temporary password)
-	// Surname: Kaliika
-	// Given name: Mahmood
-	hash, err := bcrypt.GenerateFromPassword([]byte("Strong@123"), bcrypt.DefaultCost)
-	if err != nil {
-		return fmt.Errorf("hashing initial password: %w", err)
-	}
-
-	now := time.Now().UTC()
-	u := &store.User{
-		ID:                 uuid.NewString(),
-		Username:           "mood810",
-		Email:              "mahmood.kaliika@edgicode.com",
-		PasswordHash:       string(hash),
-		GivenName:          "Mahmood",
-		Surname:            "Kaliika",
-		Role:               "super_admin",
-		MustChangePassword: true,
-		CreatedAt:          now,
-		UpdatedAt:          now,
-	}
-
-	if err := a.store.CreateUser(ctx, u); err != nil {
-		return fmt.Errorf("seeding super admin: %w", err)
-	}
-
-	log.Printf("Seeded initial super admin: %s (%s) with temporary password", u.Username, u.Email)
 	return nil
 }
 

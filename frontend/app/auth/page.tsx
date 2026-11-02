@@ -3,7 +3,7 @@
 import React, { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "../../components/auth-guard";
-import { ShieldCheck, Lock, User, Eye, EyeOff, AlertCircle, Clock } from "lucide-react";
+import { Lock, User, Eye, EyeOff, AlertCircle, Clock } from "lucide-react";
 
 function LoginForm() {
   const router = useRouter();
@@ -52,9 +52,6 @@ function LoginForm() {
     <div className="auth-container">
       <div className="auth-card">
         <div className="auth-header" style={{ marginBottom: 20 }}>
-          <div className="auth-badge">
-            <ShieldCheck size={28} className="auth-badge-icon" />
-          </div>
           <h1 className="auth-title">EDGICODE</h1>
           <div className="auth-subtitle">SERVER ADMIN CONSOLE</div>
         </div>

@@ -3,14 +3,14 @@
 import React, { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "../../../components/auth-guard";
-import { KeyRound, Lock, Eye, EyeOff, AlertCircle, CheckCircle2, ShieldAlert } from "lucide-react";
+import { Lock, Eye, EyeOff, AlertCircle, CheckCircle2 } from "lucide-react";
 
 function ChangePasswordForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const next = searchParams.get("next") || "/dashboard";
 
-  const { user, changePassword, logout } = useAuth();
+  const { changePassword, logout } = useAuth();
 
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -28,7 +28,7 @@ function ChangePasswordForm() {
     setSuccess("");
 
     if (!currentPassword) {
-      setError("Please enter your current temporary password.");
+      setError("Please enter your current password.");
       return;
     }
 
@@ -70,25 +70,10 @@ function ChangePasswordForm() {
   return (
     <div className="auth-container">
       <div className="auth-card" style={{ maxWidth: 460 }}>
-        <div className="auth-header">
-          <div className="auth-badge warn">
-            <KeyRound size={28} className="auth-badge-icon" />
-          </div>
+        <div className="auth-header" style={{ marginBottom: 20 }}>
           <h1 className="auth-title">CHANGE PASSWORD</h1>
           <div className="auth-subtitle">SECURITY REQUIREMENT</div>
-          <p className="auth-desc">
-            {user?.must_change_password
-              ? "You logged in with a temporary password. You must set a new permanent password to continue."
-              : "Update your administrator access password."}
-          </p>
         </div>
-
-        {user?.must_change_password && (
-          <div className="auth-banner warn">
-            <ShieldAlert size={16} />
-            <span>Temporary password detected for @{user?.username || "admin"}. Please change it now.</span>
-          </div>
-        )}
 
         {error && (
           <div className="auth-banner error" role="alert">
@@ -106,7 +91,7 @@ function ChangePasswordForm() {
 
         <form onSubmit={handleSubmit} className="auth-form">
           <div className="form-group">
-            <label htmlFor="currentPassword">Current (Temporary) Password</label>
+            <label htmlFor="currentPassword">Current Password</label>
             <div className="input-wrap">
               <Lock size={16} className="input-icon" />
               <input

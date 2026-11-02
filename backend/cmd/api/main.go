@@ -145,10 +145,6 @@ func main() {
 		log.Printf("applied migrations: %v", applied)
 	}
 
-	// On server start, check if super admin exists; if not, seed
-	if err := api.seedSuperAdmin(ctx); err != nil {
-		log.Printf("warning: super admin seeding: %v", err)
-	}
 	// In-process maintenance (rollups, retention, status refresh). Disable with
 	// RUN_MAINTENANCE=false when the dedicated worker is deployed; both are safe
 	// together because maintenance takes a database advisory lock.
