@@ -1,0 +1,3 @@
+import { Shell } from "../../../../components/shell";
+import Link from "next/link";
+export default async function Page({params}:{params:Promise<{serverId:string}>}){const {serverId}=await params;return <Shell><main className="content"><Link href={`/servers/${serverId}/overview`} className="muted">← Server overview</Link><h1 style={{fontSize:26,textTransform:"capitalize"}}>services</h1><div className="card"><p>This module is scaffolded but not enabled in the initial secure MVP.</p><p className="muted">Implement with server-scoped authorization, agent RPC allowlists, SSH host-key verification and audit logging before enabling operations.</p></div></main></Shell>}
