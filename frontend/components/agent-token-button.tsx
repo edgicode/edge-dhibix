@@ -84,7 +84,7 @@ export function AgentTokenButton({ serverId, serverName }: { serverId: string; s
         title="Generate Agent Enrollment Token"
       >
         <Key size={14} />
-        <span>{loading ? "Generating..." : "Agent token"}</span>
+        <span>{loading ? "Generating..." : "Generate Agent token"}</span>
       </button>
 
       {open && (
