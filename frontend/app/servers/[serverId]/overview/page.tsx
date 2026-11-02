@@ -47,29 +47,20 @@ export default async function ServerOverview({ params }: { params: Promise<{ ser
         ) : (
           s && (
             <>
-              <div
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  marginTop: 18,
-                  gap: 12,
-                  flexWrap: "wrap",
-                }}
-              >
-                <div>
-                  <h1 style={{ fontSize: 27, margin: "0 0 6px" }}>{s.name}</h1>
-                  <p className="muted" style={{ margin: 0 }}>
+              <div className="page-header">
+                <div className="page-header-text">
+                  <h1 className="page-title wrap-anywhere" style={{ margin: "0 0 6px" }}>{s.name}</h1>
+                  <p className="muted wrap-anywhere" style={{ margin: 0 }}>
                     {s.host} · {s.kind} · {s.os}
                   </p>
                 </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <div className="page-header-actions">
                   <span className="pill">{s.status}</span>
                   <AgentTokenButton serverId={s.id} serverName={s.name} />
                 </div>
               </div>
 
-              <section className="grid" style={{ marginTop: 24 }}>
+              <section className="grid metric-grid" style={{ marginTop: 24 }}>
                 {[
                   ["CPU", metrics ? `${metrics.cpu_percent}%` : "Waiting"],
                   [
@@ -90,28 +81,25 @@ export default async function ServerOverview({ params }: { params: Promise<{ ser
                     <div className="muted" style={{ fontSize: 12 }}>
                       {k}
                     </div>
-                    <div className="metric" style={{ fontSize: 20 }}>
+                    <div className="metric metric-sm wrap-anywhere">
                       {v}
                     </div>
                   </div>
                 ))}
               </section>
 
-              <div
-                className="grid"
-                style={{ gridTemplateColumns: "repeat(3,minmax(0,1fr))", marginTop: 20 }}
-              >
+              <nav className="grid nav-grid" style={{ marginTop: 20 }} aria-label="Server management">
                 {tabs.map((t) => (
                   <Link
-                    className="card"
+                    className="card nav-card"
                     href={`/servers/${serverId}/${t}`}
                     key={t}
                     style={{ textTransform: "capitalize" }}
                   >
-                    {t} <span className="muted">→</span>
+                    <span>{t}</span> <span className="muted">→</span>
                   </Link>
                 ))}
-              </div>
+              </nav>
 
               <p className="muted" style={{ fontSize: 12, marginTop: 20 }}>
                 Last agent contact:{" "}
