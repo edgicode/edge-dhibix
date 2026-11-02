@@ -72,7 +72,7 @@ func (a *API) seedSuperAdmin(ctx context.Context) error {
 	return nil
 }
 
-// login handles user authentication with username (or email) and password.
+// login handles user authentication with username and password.
 func (a *API) login(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Username string `json:"username"`
@@ -95,7 +95,7 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	u, err := a.store.GetUserByUsernameOrEmail(r.Context(), in.Username)
+	u, err := a.store.GetUserByUsername(r.Context(), in.Username)
 	if err != nil || bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(in.Password)) != nil {
 		writeError(w, http.StatusUnauthorized, "invalid username or password")
 		return

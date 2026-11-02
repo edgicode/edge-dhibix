@@ -51,13 +51,12 @@ function LoginForm() {
   return (
     <div className="auth-container">
       <div className="auth-card">
-        <div className="auth-header">
+        <div className="auth-header" style={{ marginBottom: 20 }}>
           <div className="auth-badge">
             <ShieldCheck size={28} className="auth-badge-icon" />
           </div>
           <h1 className="auth-title">EDGICODE</h1>
           <div className="auth-subtitle">SERVER ADMIN CONSOLE</div>
-          <p className="auth-desc">Sign in with your administrator credentials</p>
         </div>
 
         {reason === "expired" && (
@@ -76,7 +75,7 @@ function LoginForm() {
 
         <form onSubmit={handleSubmit} className="auth-form">
           <div className="form-group">
-            <label htmlFor="username">Username or Work Email</label>
+            <label htmlFor="username">Username</label>
             <div className="input-wrap">
               <User size={16} className="input-icon" />
               <input
@@ -87,7 +86,7 @@ function LoginForm() {
                 autoFocus
                 required
                 className="input with-icon"
-                placeholder="mood810 or email"
+                placeholder="Enter your username"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 disabled={submitting}
@@ -131,12 +130,6 @@ function LoginForm() {
             {submitting ? "Signing in..." : "Sign in to Console"}
           </button>
         </form>
-
-        <div className="auth-footer">
-          <div className="auth-footer-note">
-            Protected infrastructure portal • 1-hour secure session
-          </div>
-        </div>
       </div>
     </div>
   );

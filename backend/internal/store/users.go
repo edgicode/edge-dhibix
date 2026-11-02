@@ -67,13 +67,13 @@ func (s *Store) SuperAdminExists(ctx context.Context) (bool, error) {
 	return exists, err
 }
 
-// GetUserByUsernameOrEmail retrieves a user by their username or email (case-insensitive).
-func (s *Store) GetUserByUsernameOrEmail(ctx context.Context, identifier string) (*User, error) {
-	clean := strings.ToLower(strings.TrimSpace(identifier))
+// GetUserByUsername retrieves a user strictly by their username (case-insensitive).
+func (s *Store) GetUserByUsername(ctx context.Context, username string) (*User, error) {
+	clean := strings.ToLower(strings.TrimSpace(username))
 	row := s.DB.QueryRowContext(ctx, `
 		SELECT `+userCols+`
 		FROM users
-		WHERE LOWER(username) = $1 OR LOWER(email) = $1
+		WHERE LOWER(username) = $1
 		LIMIT 1
 	`, clean)
 
