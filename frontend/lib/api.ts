@@ -19,7 +19,9 @@ export type Snapshot = {
   system:{ hostname:string; os:string; kernel:string; arch:string; cpu_model:string; logical_cores:number; load1:number; load5:number; load15:number; uptime_seconds:number; boot_time:number };
   errors?:string[];
 };
-export type LatestMetrics = { collected_at:string; received_at:string; agent_version:string; status:string; stale:boolean; age_seconds:number; metrics:Snapshot };
+export type IPAddresses = { public_ips:string[]; private_ips:string[]; primary_public_ip?:string; primary_private_ip?:string };
+export type LatestMetrics = { collected_at:string; received_at:string; agent_version:string; status:string; stale:boolean; age_seconds:number; metrics:Snapshot; ip_addresses?:IPAddresses };
+export type FleetLatest = { servers:{ server:Server; metrics:LatestMetrics|null }[]; total:number; status_count:Record<string,number>; generated_at:string };
 
 export function formatBytes(n:number):string {
   if (!n) return "0 B";
@@ -53,6 +55,10 @@ export function statusInfo(status:string):{ label:string; tone:"ok"|"warn"|"bad"
   }
 }
 /** Loads the latest snapshot; returns null when the agent has not reported yet. */
+export async function fleetLatest():Promise<FleetLatest|null> {
+  try { return await api<FleetLatest>(`/metrics/latest`); } catch { return null; }
+}
+
 export async function latestMetrics(serverId:string):Promise<LatestMetrics|null> {
   try { return await api<LatestMetrics>(`/servers/${serverId}/metrics/latest`); } catch { return null; }
 }

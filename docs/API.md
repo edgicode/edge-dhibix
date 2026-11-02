@@ -59,3 +59,27 @@ Header: `X-Agent-Token: <agent-token>`
 ## Authentication status
 
 The current API is a development foundation and does not yet implement end-user SSO/RBAC. The frontend labels itself as a console but must be placed behind an authenticated identity-aware proxy until OIDC and server-scoped authorization are implemented.
+
+
+## Live telemetry (Part 3)
+
+### `GET /api/v1/servers/{id}/metrics/stream` (admin)
+
+Server-Sent Events stream. Sends `event: metrics` with the same body as
+`/metrics/latest` immediately, whenever the agent reports new telemetry, and
+every 5 s (so status/age stay current when an agent goes quiet). Before the
+first heartbeat it sends `event: status` with `{"server_id","status","metrics":null}`.
+A `: keep-alive` comment is written every 15 s and `retry: 5000` is advertised.
+The route is exempt from the 30 s request timeout. Clients that cannot use
+SSE should poll `/metrics/latest` every 5 s.
+
+### `GET /api/v1/metrics/latest` (admin)
+
+Fleet summary: `{"servers":[{"server":Server,"metrics":Latest|null}],"total","status_count","generated_at"}`.
+
+### IP classification
+
+`/metrics/latest`, the stream and the fleet summary include
+`ip_addresses: {public_ips, private_ips, primary_public_ip, primary_private_ip}`.
+Private covers RFC 1918, RFC 6598 (CGNAT) and IPv6 ULA; loopback and
+link-local addresses are omitted; IPv4 is preferred as primary.

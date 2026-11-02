@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -82,6 +83,9 @@ type API struct {
 	adminTokenHash string
 	ingestLimit    *ratelimit.Limiter
 	authFailLimit  *ratelimit.Limiter
+	// hub notifies SSE subscribers of new telemetry (lazily created).
+	hubOnce sync.Once
+	hub     *hub
 }
 
 func (a *API) thresholds() status.Thresholds {
@@ -162,16 +166,24 @@ func main() {
 // routes builds the HTTP handler.
 func (a *API) routes() http.Handler {
 	r := chi.NewRouter()
-	r.Use(middleware.RequestID, middleware.RealIP, middleware.Recoverer, middleware.Timeout(30*time.Second))
+	r.Use(middleware.RequestID, middleware.RealIP, middleware.Recoverer)
 	r.Use(a.cors)
-	r.Get("/healthz", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]string{"status": "ok"}) })
+	// Long-lived streams must not inherit the request timeout.
+	timeout := middleware.Timeout(30 * time.Second)
+	r.With(timeout).Get("/healthz", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]string{"status": "ok"}) })
 	r.Route("/api/v1", func(r chi.Router) {
 		// Agent routes: authenticated per request by the server's agent credential.
-		r.Post("/agents/enroll", a.enrollAgent)
-		r.Post("/agents/heartbeat", a.heartbeat)
+		r.With(timeout).Post("/agents/enroll", a.enrollAgent)
+		r.With(timeout).Post("/agents/heartbeat", a.heartbeat)
 		// Dashboard routes: ADMIN_API_TOKEN when configured.
 		r.Group(func(r chi.Router) {
 			r.Use(a.requireAdmin)
+			// Server-Sent Events: no request timeout.
+			r.Get("/servers/{id}/metrics/stream", a.streamMetrics)
+		})
+		r.Group(func(r chi.Router) {
+			r.Use(timeout, a.requireAdmin)
+			r.Get("/metrics/latest", a.fleetLatest)
 			r.Get("/servers", a.listServers)
 			r.Post("/servers", a.createServer)
 			r.Get("/servers/{id}", a.getServer)

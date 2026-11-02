@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	"github.com/edgicode/server-admin/backend/internal/netaddr"
 	"github.com/edgicode/server-admin/backend/internal/status"
 	"github.com/edgicode/server-admin/backend/internal/store"
 	"github.com/edgicode/server-admin/backend/internal/telemetry"
@@ -119,6 +120,9 @@ func (a *API) heartbeat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not store telemetry")
 		return
 	}
+	if inserted {
+		a.events().publish(serverID)
+	}
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"status":       "accepted",
 		"duplicate":    !inserted,
@@ -140,6 +144,8 @@ type latestResponse struct {
 	DiskTotalBytes   uint64  `json:"disk_total_bytes"`
 	DiskUsedBytes    uint64  `json:"disk_used_bytes"`
 	Load1            float64 `json:"load1"`
+	// IPAddresses classifies interface addresses into public/private sets.
+	IPAddresses netaddr.Addresses `json:"ip_addresses"`
 }
 
 // serverState is the heartbeat and credential state used to derive status.
@@ -183,7 +189,7 @@ func (a *API) latestMetrics(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	l, err := a.store.LatestMetrics(r.Context(), id)
+	resp, err := a.buildLatest(r.Context(), id, ss, time.Now())
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "no metrics yet")
 		return
@@ -191,23 +197,6 @@ func (a *API) latestMetrics(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "database error")
 		return
-	}
-	now := time.Now()
-	st := status.Resolve(ss.LastSeen, ss.Revoked, now, a.thresholds())
-	resp := latestResponse{
-		Latest:           l,
-		Status:           st,
-		Stale:            st != status.Online,
-		AgeSeconds:       int64(now.Sub(l.CollectedAt) / time.Second),
-		CPUPercent:       l.Snapshot.CPU.UsagePercent,
-		MemoryTotalBytes: l.Snapshot.Memory.TotalBytes,
-		MemoryUsedBytes:  l.Snapshot.Memory.UsedBytes,
-		Load1:            l.Snapshot.System.Load1,
-	}
-	for _, d := range l.Snapshot.Disks {
-		if d.MountPoint == "/" {
-			resp.DiskTotalBytes, resp.DiskUsedBytes = d.TotalBytes, d.UsedBytes
-		}
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
