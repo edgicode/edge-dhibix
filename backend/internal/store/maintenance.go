@@ -73,16 +73,18 @@ func (s *Store) RunMaintenance(ctx context.Context, cfg config.Monitoring, now t
 
 	// Persist derived status for consumers that read the column directly.
 	r, err := conn.ExecContext(ctx, `UPDATE servers SET status = CASE
+   WHEN agent_token_hash IS NULL AND agent_token_revoked_at IS NOT NULL THEN $7
    WHEN last_seen IS NULL THEN $1
    WHEN last_seen >= $4::timestamptz - $5::interval THEN $2
    WHEN last_seen >= $4::timestamptz - $6::interval THEN $3
    ELSE 'offline' END
  WHERE status IS DISTINCT FROM (CASE
+   WHEN agent_token_hash IS NULL AND agent_token_revoked_at IS NOT NULL THEN $7
    WHEN last_seen IS NULL THEN $1
    WHEN last_seen >= $4::timestamptz - $5::interval THEN $2
    WHEN last_seen >= $4::timestamptz - $6::interval THEN $3
    ELSE 'offline' END)`,
-		status.Pending, status.Online, status.Stale, now, interval(cfg.OnlineWindow), interval(cfg.OfflineAfter))
+		status.Pending, status.Online, status.Stale, now, interval(cfg.OnlineWindow), interval(cfg.OfflineAfter), status.Disconnected)
 	if err != nil {
 		return res, fmt.Errorf("status: %w", err)
 	}

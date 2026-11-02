@@ -9,6 +9,9 @@ const (
 	Online  = "online"
 	Stale   = "stale"
 	Offline = "offline"
+	// Disconnected means the agent credential was revoked: the agent can no
+	// longer report, regardless of how recent its last heartbeat was.
+	Disconnected = "disconnected"
 )
 
 // Thresholds configure the freshness windows.
@@ -31,4 +34,13 @@ func Compute(lastSeen *time.Time, now time.Time, th Thresholds) string {
 	default:
 		return Offline
 	}
+}
+
+// Resolve is Compute plus credential state. A revoked agent credential always
+// wins, because heartbeats can no longer be accepted for that server.
+func Resolve(lastSeen *time.Time, credentialRevoked bool, now time.Time, th Thresholds) string {
+	if credentialRevoked {
+		return Disconnected
+	}
+	return Compute(lastSeen, now, th)
 }

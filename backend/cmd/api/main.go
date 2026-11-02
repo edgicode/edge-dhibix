@@ -47,21 +47,23 @@ type Server struct {
 	LastCollectedAt  *time.Time `json:"last_collected_at,omitempty"`
 	// HeartbeatAgeSeconds is computed by the API from last_seen.
 	HeartbeatAgeSeconds *int64 `json:"heartbeat_age_seconds,omitempty"`
+	// AgentDisconnected is true when the agent credential has been revoked.
+	AgentDisconnected bool `json:"agent_disconnected"`
 }
 
-const serverCols = `id,name,kind,host,os,last_seen,created_at,hostname,kernel,arch,cpu_model,logical_cores,memory_total_bytes,boot_time,agent_version,last_collected_at`
+const serverCols = `id,name,kind,host,os,last_seen,created_at,hostname,kernel,arch,cpu_model,logical_cores,memory_total_bytes,boot_time,agent_version,last_collected_at,(agent_token_hash IS NULL AND agent_token_revoked_at IS NOT NULL)`
 
 type rowScanner interface{ Scan(...any) error }
 
 func (a *API) scanServer(row rowScanner) (Server, error) {
 	var s Server
-	err := row.Scan(&s.ID, &s.Name, &s.Kind, &s.Host, &s.OS, &s.LastSeen, &s.CreatedAt, &s.Hostname, &s.Kernel, &s.Arch, &s.CPUModel, &s.LogicalCores, &s.MemoryTotalBytes, &s.BootTime, &s.AgentVersion, &s.LastCollectedAt)
+	err := row.Scan(&s.ID, &s.Name, &s.Kind, &s.Host, &s.OS, &s.LastSeen, &s.CreatedAt, &s.Hostname, &s.Kernel, &s.Arch, &s.CPUModel, &s.LogicalCores, &s.MemoryTotalBytes, &s.BootTime, &s.AgentVersion, &s.LastCollectedAt, &s.AgentDisconnected)
 	if err != nil {
 		return s, err
 	}
 	now := time.Now()
 	// Status is always derived from heartbeat freshness, never trusted from storage or the agent.
-	s.Status = status.Compute(s.LastSeen, now, a.thresholds())
+	s.Status = status.Resolve(s.LastSeen, s.AgentDisconnected, now, a.thresholds())
 	if s.LastSeen != nil {
 		age := int64(now.Sub(*s.LastSeen) / time.Second)
 		s.HeartbeatAgeSeconds = &age

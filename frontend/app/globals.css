@@ -120,3 +120,17 @@ html,body { max-width:100%; overflow-x:hidden; }
 }
 
 @media (prefers-reduced-motion:reduce) { .sidebar { transition:none; } }
+
+/* Server status pills (status is computed by the API from heartbeat freshness) */
+.pill-warn { background:#46321b; color:#f4c27b; }
+.pill-bad { background:#4a1f24; color:#f59aa3; }
+.pill-idle { background:#26303d; color:#a9b4c2; }
+.bar { height:6px; border-radius:99px; background:var(--line); overflow:hidden; margin-top:8px; }
+.bar > span { display:block; height:100%; background:#78e0b0; }
+.bar.warn > span { background:#f4c27b; }
+.bar.bad > span { background:#f59aa3; }
+.kv { display:grid; grid-template-columns:minmax(0,max-content) minmax(0,1fr); gap:8px 16px; font-size:13px; margin:0; }
+.kv dt { color:var(--muted); }
+.kv dd { margin:0; overflow-wrap:anywhere; }
+.core-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(72px,1fr)); gap:8px; }
+.section-title { font-size:16px; margin:24px 0 12px; }

@@ -142,38 +142,44 @@ type latestResponse struct {
 	Load1            float64 `json:"load1"`
 }
 
-func (a *API) serverExists(ctx context.Context, id string) (bool, *time.Time, error) {
-	var lastSeen *time.Time
-	err := a.db.QueryRowContext(ctx, `SELECT last_seen FROM servers WHERE id=$1`, id).Scan(&lastSeen)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return false, nil, nil
-		}
-		return false, nil, err
-	}
-	return true, lastSeen, nil
+// serverState is the heartbeat and credential state used to derive status.
+type serverState struct {
+	LastSeen *time.Time
+	Revoked  bool
 }
 
-func (a *API) serverParam(w http.ResponseWriter, r *http.Request) (string, *time.Time, bool) {
+func (a *API) serverExists(ctx context.Context, id string) (bool, serverState, error) {
+	var st serverState
+	err := a.db.QueryRowContext(ctx, `SELECT last_seen, (agent_token_hash IS NULL AND agent_token_revoked_at IS NOT NULL) FROM servers WHERE id=$1`, id).Scan(&st.LastSeen, &st.Revoked)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, st, nil
+		}
+		return false, st, err
+	}
+	return true, st, nil
+}
+
+func (a *API) serverParam(w http.ResponseWriter, r *http.Request) (string, serverState, bool) {
 	id := chi.URLParam(r, "id")
 	if _, err := uuid.Parse(id); err != nil {
 		writeError(w, http.StatusNotFound, "server not found")
-		return "", nil, false
+		return "", serverState{}, false
 	}
-	ok, lastSeen, err := a.serverExists(r.Context(), id)
+	ok, st, err := a.serverExists(r.Context(), id)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "database error")
-		return "", nil, false
+		return "", serverState{}, false
 	}
 	if !ok {
 		writeError(w, http.StatusNotFound, "server not found")
-		return "", nil, false
+		return "", serverState{}, false
 	}
-	return id, lastSeen, true
+	return id, st, true
 }
 
 func (a *API) latestMetrics(w http.ResponseWriter, r *http.Request) {
-	id, lastSeen, ok := a.serverParam(w, r)
+	id, ss, ok := a.serverParam(w, r)
 	if !ok {
 		return
 	}
@@ -187,7 +193,7 @@ func (a *API) latestMetrics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now()
-	st := status.Compute(lastSeen, now, a.thresholds())
+	st := status.Resolve(ss.LastSeen, ss.Revoked, now, a.thresholds())
 	resp := latestResponse{
 		Latest:           l,
 		Status:           st,
@@ -252,15 +258,17 @@ func (a *API) historyMetrics(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) serverStatus(w http.ResponseWriter, r *http.Request) {
-	id, lastSeen, ok := a.serverParam(w, r)
+	id, ss, ok := a.serverParam(w, r)
 	if !ok {
 		return
 	}
+	lastSeen := ss.LastSeen
 	now := time.Now()
 	th := a.thresholds()
 	out := map[string]any{
 		"server_id":             id,
-		"status":                status.Compute(lastSeen, now, th),
+		"status":                status.Resolve(lastSeen, ss.Revoked, now, th),
+		"agent_disconnected":    ss.Revoked,
 		"last_seen":             lastSeen,
 		"online_window_seconds": int64(th.OnlineWindow / time.Second),
 		"offline_after_seconds": int64(th.OfflineAfter / time.Second),

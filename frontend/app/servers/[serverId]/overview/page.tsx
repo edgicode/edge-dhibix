@@ -1,5 +1,6 @@
 import { Shell } from "../../../../components/shell";
 import { api, Server, LatestMetrics, formatBytes, formatBitsPerSec } from "../../../../lib/api";
+import { StatusPill } from "../../../../components/telemetry";
 import { AgentTokenButton } from "../../../../components/agent-token-button";
 import Link from "next/link";
 
@@ -55,7 +56,7 @@ export default async function ServerOverview({ params }: { params: Promise<{ ser
                   </p>
                 </div>
                 <div className="page-header-actions">
-                  <span className="pill">{s.status}</span>
+                  <StatusPill status={s.status} />
                   <AgentTokenButton serverId={s.id} serverName={s.name} />
                 </div>
               </div>

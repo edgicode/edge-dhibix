@@ -36,3 +36,18 @@ func TestComputeCustomThresholds(t *testing.T) {
 		t.Fatalf("want stale got %s", got)
 	}
 }
+
+func TestResolveDisconnected(t *testing.T) {
+	th := Thresholds{OnlineWindow: 90 * time.Second, OfflineAfter: 5 * time.Minute}
+	now := time.Now()
+	fresh := now.Add(-10 * time.Second)
+	if got := Resolve(&fresh, true, now, th); got != Disconnected {
+		t.Fatalf("revoked credential must be disconnected, got %s", got)
+	}
+	if got := Resolve(&fresh, false, now, th); got != Online {
+		t.Fatalf("want online got %s", got)
+	}
+	if got := Resolve(nil, true, now, th); got != Disconnected {
+		t.Fatalf("revoked without heartbeat must be disconnected, got %s", got)
+	}
+}

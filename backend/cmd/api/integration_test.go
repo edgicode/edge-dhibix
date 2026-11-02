@@ -302,6 +302,21 @@ func TestIntegrationTelemetryLifecycle(t *testing.T) {
 	if cred["configured"] != false || cred["revoked_at"] == nil {
 		t.Fatalf("credential state: %v", cred)
 	}
+	// A revoked credential is reported as an agent disconnect, both live and
+	// in the persisted column after maintenance.
+	if _, st := e.do("GET", "/servers/"+id+"/status", nil, adminHdr()); st["status"] != "disconnected" || st["agent_disconnected"] != true {
+		t.Fatalf("revoked server status: %v", st)
+	}
+	if _, srv := e.do("GET", "/servers/"+id, nil, adminHdr()); srv["status"] != "disconnected" {
+		t.Fatalf("revoked server detail status: %v", srv["status"])
+	}
+	if _, err := e.api.store.RunMaintenance(context.Background(), e.api.cfg, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	e.db.QueryRow(`SELECT status FROM servers WHERE id=$1`, id).Scan(&stored)
+	if stored != "disconnected" {
+		t.Fatalf("maintenance status after revoke: %s", stored)
+	}
 	e.db.QueryRow(`SELECT count(*) FROM audit_events WHERE server_id=$1`, id).Scan(&n)
 	if n != 2 {
 		t.Fatalf("want issue+revoke audit events, got %d", n)
