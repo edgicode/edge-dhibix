@@ -70,7 +70,7 @@ export default function UserSettingsPage() {
                   </div>
                 </div>
                 <Link
-                  href="/auth/change-password"
+                  href="/user/settings/security/change-password"
                   className="btn secondary"
                   style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, padding: "8px 14px" }}
                 >
