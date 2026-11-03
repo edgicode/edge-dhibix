@@ -154,6 +154,7 @@ func main() {
 	// together because maintenance takes a database advisory lock.
 	if !strings.EqualFold(os.Getenv("RUN_MAINTENANCE"), "false") {
 		go api.maintenanceLoop(context.Background())
+		go api.expireOperationsLoop(context.Background())
 	}
 
 	// Cross-replica live updates via PostgreSQL LISTEN/NOTIFY. Disable with
@@ -189,6 +190,9 @@ func (a *API) routes() http.Handler {
 		// Agent routes: authenticated per request by the server's agent credential.
 		r.With(timeout).Post("/agents/enroll", a.enrollAgent)
 		r.With(timeout).Post("/agents/heartbeat", a.heartbeat)
+		// Operations channel. Poll may long-poll up to maxLongPoll seconds.
+		r.With(middleware.Timeout(time.Duration(maxLongPoll+5)*time.Second)).Post("/agents/operations/poll", a.agentPoll)
+		r.With(timeout).Post("/agents/operations/{opId}/report", a.agentReport)
 
 		// Public authentication routes
 		r.With(timeout).Post("/auth/login", a.login)
@@ -221,6 +225,7 @@ func (a *API) routes() http.Handler {
 			r.Get("/servers/{id}/metrics/latest", a.latestMetrics)
 			r.Get("/servers/{id}/metrics/history", a.historyMetrics)
 			r.Get("/servers/{id}/status", a.serverStatus)
+			a.operationRoutes(r)
 		})
 	})
 	return r
@@ -251,7 +256,7 @@ func (a *API) cors(next http.Handler) http.Handler {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Vary", "Origin")
 			w.Header().Set("Access-Control-Allow-Credentials", "true")
-			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Agent-Token, X-Server-ID, X-Auth-Token")
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Agent-Token, X-Server-ID, X-Auth-Token, Idempotency-Key")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 		}
 

@@ -42,6 +42,11 @@ func main() {
 	for {
 		c, cancel := context.WithTimeout(ctx, 5*time.Minute)
 		res, err := s.RunMaintenance(c, cfg, time.Now())
+		if n, xerr := s.ExpireOperations(c, time.Now().UTC()); xerr != nil {
+			log.Printf("expire operations: %v", xerr)
+		} else if n > 0 {
+			log.Printf("expired %d operations", n)
+		}
 		cancel()
 		switch {
 		case err != nil:
