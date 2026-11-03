@@ -5,6 +5,7 @@ import { ModulePage } from "../../../../components/module-page";
 import { CollectedNote, NoTelemetry, sectionFailed } from "../../../../components/telemetry";
 import { formatBitsPerSec, formatBytes, formatBytesPerSec, latestMetrics, LatestMetrics } from "../../../../lib/api";
 import { RefreshCw, AlertCircle } from "lucide-react";
+import { NetworkManager } from "../../../../components/admin/network-manager";
 
 export default function Page({ params }: { params: Promise<{ serverId: string }> }) {
   const { serverId } = use(params);
@@ -47,6 +48,7 @@ export default function Page({ params }: { params: Promise<{ serverId: string }>
           </div>
         )}
         <NoTelemetry />
+        <div style={{ marginTop: 24 }}><NetworkManager serverId={serverId} /></div>
       </ModulePage>
     );
   }
@@ -105,6 +107,7 @@ export default function Page({ params }: { params: Promise<{ serverId: string }>
         )}
       </div>
       <CollectedNote metrics={l} />
+      <div style={{ marginTop: 24 }}><NetworkManager serverId={serverId} /></div>
     </ModulePage>
   );
 }
