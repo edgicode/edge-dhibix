@@ -2,7 +2,7 @@
 
 import React, { use } from "react";
 import { Shell } from "../../../../components/shell";
-import { LatestMetrics, formatBytes, formatBitsPerSec } from "../../../../lib/api";
+import { LatestMetrics, Server, formatBytes, formatBitsPerSec, formatDuration } from "../../../../lib/api";
 import { useLiveMetrics } from "../../../../lib/use-live-metrics";
 import { FreshnessBanner, LiveNote } from "../../../../components/live-indicator";
 import { StatusPill } from "../../../../components/telemetry";
@@ -81,10 +81,24 @@ export default function ServerOverview({ params }: { params: Promise<{ serverId:
 
               <LiveNote live={live} />
 
-              <p className="muted" style={{ fontSize: 12, marginTop: 24 }}>
-                Last agent contact:{" "}
-                {s.last_seen ? new Date(s.last_seen).toLocaleString() : "Not yet connected"}
-              </p>
+              <section className="card" style={{ marginTop: 24 }} aria-labelledby="system-info-title">
+                <h2 id="system-info-title" style={{ fontSize: 15, margin: "0 0 12px" }}>System information</h2>
+                <dl
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+                    gap: "12px 24px",
+                    margin: 0,
+                  }}
+                >
+                  {systemInfo(s, metrics).map(([k, v]) => (
+                    <div key={k} style={{ minWidth: 0 }}>
+                      <dt className="muted" style={{ fontSize: 12 }}>{k}</dt>
+                      <dd className="wrap-anywhere" style={{ margin: "2px 0 0", fontSize: 14 }}>{v}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </section>
             </>
           )
         )}
@@ -125,5 +139,39 @@ function metricCards(l: LatestMetrics | null): Card[] {
       m.system.load1.toFixed(2),
       `5m ${m.system.load5.toFixed(2)} · 15m ${m.system.load15.toFixed(2)}${cores ? ` · ${((m.system.load1 / cores) * 100).toFixed(0)}% of ${cores} cores` : ""}`,
     ],
+  ];
+}
+
+const NR = "Not reported";
+
+function formatTime(iso?: string): string {
+  if (!iso) return NR;
+  const d = new Date(iso);
+  return isNaN(d.getTime()) ? NR : d.toLocaleString();
+}
+
+function ipList(ips?: string[]): string {
+  return ips && ips.length ? ips.join(", ") : NR;
+}
+
+// Static host facts. Prefer the live agent snapshot, fall back to the server record.
+function systemInfo(s: Server, l: LatestMetrics | null): [string, string][] {
+  const sys = l?.metrics?.system;
+  const cores = sys?.logical_cores || l?.metrics?.cpu?.cores || s.logical_cores;
+  const mem = l?.metrics?.memory?.total_bytes || s.memory_total_bytes;
+  const uptime = sys?.uptime_seconds;
+  return [
+    ["Hostname", sys?.hostname || s.hostname || NR],
+    ["Operating system", sys?.os || s.os || NR],
+    ["Kernel version", sys?.kernel || s.kernel || NR],
+    ["Architecture", sys?.arch || s.arch || NR],
+    ["CPU model", sys?.cpu_model || s.cpu_model || NR],
+    ["CPU cores", cores ? String(cores) : NR],
+    ["Total memory", mem ? formatBytes(mem) : NR],
+    ["Uptime", uptime && uptime > 0 ? formatDuration(uptime) : NR],
+    ["Public IP addresses", ipList(l?.ip_addresses?.public_ips)],
+    ["Private IP addresses", ipList(l?.ip_addresses?.private_ips)],
+    ["Last agent heartbeat", s.last_seen ? formatTime(s.last_seen) : "Not yet connected"],
+    ["Last telemetry collected", formatTime(l?.collected_at || s.last_collected_at)],
   ];
 }
