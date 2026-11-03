@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { AuthProvider } from "../components/auth-guard";
+import "@xterm/xterm/css/xterm.css";
 import "./globals.css";
 
 export const dynamic = "force-dynamic";

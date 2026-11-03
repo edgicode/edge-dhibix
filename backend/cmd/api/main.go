@@ -21,6 +21,7 @@ import (
 
 	"github.com/edgicode/server-admin/backend/internal/config"
 	"github.com/edgicode/server-admin/backend/internal/ratelimit"
+	"github.com/edgicode/server-admin/backend/internal/sshbroker"
 	"github.com/edgicode/server-admin/backend/internal/status"
 	"github.com/edgicode/server-admin/backend/internal/store"
 	"github.com/edgicode/server-admin/backend/internal/version"
@@ -90,6 +91,13 @@ type API struct {
 	// crossReplica enables pg_notify fan-out so every API replica's SSE
 	// subscribers get immediate telemetry updates.
 	crossReplica bool
+	// Phase 3 terminal: credential sealer (nil when SSH_CREDENTIAL_KEY is
+	// unset), live session registry, limits and ticket rate limiter.
+	sealer      *sshbroker.Sealer
+	sealerErr   error
+	terms       *termManager
+	termLimits  terminalLimits
+	ticketLimit *ratelimit.Limiter
 }
 
 func (a *API) thresholds() status.Thresholds {
@@ -133,6 +141,11 @@ func main() {
 	}
 	api.ingestLimit = ratelimit.New(cfg.IngestRatePerSec, cfg.IngestBurst)
 	api.authFailLimit = ratelimit.New(cfg.AuthFailuresPerMin/60, cfg.AuthFailureBurst)
+	api.initTerminal()
+	if api.sealer == nil {
+		log.Printf("WARNING: SSH terminal disabled: %v", api.sealerErr)
+	}
+	_ = api.store.CloseOrphanTerminalSessions(ctx, 0)
 	if t := os.Getenv("ADMIN_API_TOKEN"); t != "" {
 		if len(t) < 32 {
 			log.Fatal("ADMIN_API_TOKEN must be at least 32 characters")
@@ -213,6 +226,9 @@ func (a *API) routes() http.Handler {
 			// Server-Sent Events: no request timeout.
 			r.Get("/servers/{id}/metrics/stream", a.streamMetrics)
 		})
+		// Terminal WebSocket: authenticated by a single-use ticket issued to an
+		// authorised dashboard caller; no request timeout.
+		r.Get("/servers/{id}/terminal/ws", a.terminalWS)
 		r.Group(func(r chi.Router) {
 			r.Use(timeout, a.requireAdmin)
 			r.Get("/metrics/latest", a.fleetLatest)
@@ -226,6 +242,7 @@ func (a *API) routes() http.Handler {
 			r.Get("/servers/{id}/metrics/history", a.historyMetrics)
 			r.Get("/servers/{id}/status", a.serverStatus)
 			a.operationRoutes(r)
+			a.terminalRoutes(r)
 		})
 	})
 	return r

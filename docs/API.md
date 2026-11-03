@@ -289,3 +289,56 @@ Response:
 ### `GET /api/v1/servers/{id}/audit`
 
 Same filters (except `server_id`), scoped to one server.
+
+## SSH broker and web terminal (Phase 3)
+
+The browser never holds SSH credentials. The API stores each server's SSH
+target with the secret sealed by AES-256-GCM (`SSH_CREDENTIAL_KEY`, 32 bytes as
+hex or base64), pins the host key explicitly, and brokers an SSH PTY over a
+WebSocket. The terminal is disabled (503) when `SSH_CREDENTIAL_KEY` is unset.
+
+Roles: `admin` manages SSH targets and host-key trust; `admin` and `operator`
+may test connections and open sessions; others get `403`.
+
+| Method | Path | Role | Purpose |
+| --- | --- | --- | --- |
+| GET | `/api/v1/servers/{id}/ssh` | any | SSH target without secret: `{configured, config?, credential_key_configured}` |
+| PUT | `/api/v1/servers/{id}/ssh` | admin | Create/update `{host, port, username, auth_method: password\|private_key, secret}`; empty `secret` keeps the stored one. Changing host/port clears host-key trust |
+| DELETE | `/api/v1/servers/{id}/ssh` | admin | Remove the target |
+| POST | `/api/v1/servers/{id}/ssh/scan` | any | Read the presented host key (no credentials sent): algorithm + SHA-256 fingerprint |
+| POST | `/api/v1/servers/{id}/ssh/trust` | admin | Pin `{fingerprint}`; must match a fresh scan |
+| DELETE | `/api/v1/servers/{id}/ssh/trust` | admin | Revoke the pin |
+| POST | `/api/v1/servers/{id}/ssh/test` | admin, operator | Authenticate and disconnect |
+| GET | `/api/v1/servers/{id}/terminal/status` | any | Agent status and SSH status reported separately, active sessions, limits, `can_open`, `can_manage` |
+| POST | `/api/v1/servers/{id}/terminal/tickets` | admin, operator | Single-use ticket (30 s TTL, rate limited): `{ticket, expires_at, path}` |
+| GET | `/api/v1/servers/{id}/terminal/sessions` | any | Last 50 sessions (metadata only) |
+| POST | `/api/v1/servers/{id}/terminal/sessions/{sid}/terminate` | admin or session owner | End a live session |
+
+Host keys are never trusted automatically. Connections fail closed while the
+key is unpinned (`host key not trusted`) or when the server presents a different
+key (`HOST KEY MISMATCH`).
+
+### WebSocket `GET /api/v1/servers/{id}/terminal/ws?ticket=…&cols=…&rows=…`
+
+Authenticated only by the ticket; the origin must match `CORS_ORIGINS` (a `*`
+entry is ignored). Binary frames carry raw terminal bytes in both directions.
+Text frames carry JSON control messages:
+
+```text
+client → {"type":"resize","cols":120,"rows":40} | {"type":"ping"}
+server → {"type":"ready","session_id":"…","user":"…","host":"…","port":22}
+         {"type":"exit","reason":"…"} | {"type":"error","message":"…"} | {"type":"pong"}
+```
+
+Limits (environment): `TERMINAL_MAX_SESSIONS_PER_USER` (4),
+`TERMINAL_MAX_SESSIONS_PER_SERVER` (8), `TERMINAL_IDLE_TIMEOUT` (15m),
+`TERMINAL_MAX_DURATION` (8h), `TERMINAL_MAX_OUTPUT_BYTES` (512 MiB). Input is
+rate limited to 64 KiB/s (256 KiB burst). Keystrokes and output are never
+stored; `terminal.session.start` / `terminal.session.end` audit events record
+actor, remote address, duration, byte counts and end reason.
+
+### SSH fallback
+
+Agent and SSH reachability are independent. When the agent is offline but SSH
+is reachable, the server overview shows an emergency banner linking to the
+terminal; the server is not reported as down.

@@ -7,6 +7,7 @@ import { useLiveMetrics } from "../../../../lib/use-live-metrics";
 import { FreshnessBanner, LiveNote } from "../../../../components/live-indicator";
 import { StatusPill } from "../../../../components/telemetry";
 import { OperationsPanel } from "../../../../components/operations-panel";
+import { SSHFallbackCard } from "../../../../components/terminal/ssh-fallback";
 import Link from "next/link";
 import { RefreshCw, AlertCircle, Activity } from "lucide-react";
 
@@ -63,6 +64,7 @@ export default function ServerOverview({ params }: { params: Promise<{ serverId:
               </div>
 
               <FreshnessBanner live={live} />
+              <SSHFallbackCard serverId={serverId} />
 
               <section className="grid metric-grid" style={{ marginTop: 24 }}>
                 {metricCards(metrics).map(([k, v, sub]) => (
