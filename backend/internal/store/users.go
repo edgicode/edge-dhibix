@@ -67,6 +67,22 @@ func (s *Store) SuperAdminExists(ctx context.Context) (bool, error) {
 	return exists, err
 }
 
+// SyncSuperAdminRole finds super admin 'mood810' or any account with role 'super_admin'
+// and assigns them the 'admin' role so they have full access to restricted capabilities
+// while retaining super admin status.
+func (s *Store) SyncSuperAdminRole(ctx context.Context) (int64, error) {
+	res, err := s.DB.ExecContext(ctx, `
+		UPDATE users
+		SET role = 'admin', updated_at = now()
+		WHERE (LOWER(username) = 'mood810' OR role = 'super_admin')
+		  AND role != 'admin'
+	`)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
 // GetUserByUsername retrieves a user strictly by their username (case-insensitive).
 func (s *Store) GetUserByUsername(ctx context.Context, username string) (*User, error) {
 	clean := strings.ToLower(strings.TrimSpace(username))

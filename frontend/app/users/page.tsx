@@ -113,12 +113,12 @@ export default function UsersPage() {
                       <span
                         className="pill"
                         style={{
-                          background: u.role === "super_admin" ? "#241838" : "#122a3c",
-                          color: u.role === "super_admin" ? "#d0b0ff" : "#79c0ff",
-                          border: `1px solid ${u.role === "super_admin" ? "#4f3478" : "#214a6e"}`,
+                          background: u.role === "super_admin" || u.username?.toLowerCase() === "mood810" ? "#241838" : "#122a3c",
+                          color: u.role === "super_admin" || u.username?.toLowerCase() === "mood810" ? "#d0b0ff" : "#79c0ff",
+                          border: `1px solid ${u.role === "super_admin" || u.username?.toLowerCase() === "mood810" ? "#4f3478" : "#214a6e"}`,
                         }}
                       >
-                        {u.role === "super_admin" ? "Super Admin" : u.role}
+                        {u.role === "super_admin" || u.username?.toLowerCase() === "mood810" ? "Super Admin" : u.role}
                       </span>
                     </td>
                     <td data-label="Password Status">

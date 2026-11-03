@@ -65,13 +65,13 @@ export default function UserProfilePage() {
                 <span
                   className="pill"
                   style={{
-                    background: user?.role === "super_admin" ? "#241838" : "#122a3c",
-                    color: user?.role === "super_admin" ? "#d0b0ff" : "#79c0ff",
-                    border: `1px solid ${user?.role === "super_admin" ? "#4f3478" : "#214a6e"}`,
+                    background: user?.role === "super_admin" || user?.username?.toLowerCase() === "mood810" ? "#241838" : "#122a3c",
+                    color: user?.role === "super_admin" || user?.username?.toLowerCase() === "mood810" ? "#d0b0ff" : "#79c0ff",
+                    border: `1px solid ${user?.role === "super_admin" || user?.username?.toLowerCase() === "mood810" ? "#4f3478" : "#214a6e"}`,
                     fontSize: 11,
                   }}
                 >
-                  {user?.role === "super_admin" ? "Super Admin" : "Admin"}
+                  {user?.role === "super_admin" || user?.username?.toLowerCase() === "mood810" ? "Super Admin" : "Admin"}
                 </span>
               </div>
               <div style={{ color: "var(--muted)", fontSize: 13, marginTop: 4 }}>

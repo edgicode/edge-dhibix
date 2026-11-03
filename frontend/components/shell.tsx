@@ -125,7 +125,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                       <div className="profile-dropdown-name">{fullName}</div>
                       <div className="profile-dropdown-email">{user.email}</div>
                       <div className="profile-dropdown-badge">
-                        {user.role === "super_admin" ? "Super Admin" : "Admin"}
+                        {user.role === "super_admin" || user.username?.toLowerCase() === "mood810" ? "Super Admin" : user.role === "admin" ? "Admin" : user.role}
                       </div>
                     </div>
 
