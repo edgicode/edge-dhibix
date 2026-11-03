@@ -20,7 +20,7 @@ import (
 )
 
 // Version is overridable at build time with -ldflags "-X main.Version=...".
-var Version = "0.4.0"
+var Version = "0.5.0"
 
 // SchemaVersion of the structured telemetry payload understood by the API.
 const SchemaVersion = 2
@@ -103,6 +103,10 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	// Start the operations channel (file manager, jobs) alongside telemetry.
+	opsRunner := newRunner(cfg)
+	go opsRunner.Run(ctx)
 
 	col := metrics.NewCollector(cfg.ProcRoot, cfg.HostRoot)
 	client := &http.Client{Timeout: 10 * time.Second}
