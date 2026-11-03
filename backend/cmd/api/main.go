@@ -23,6 +23,7 @@ import (
 	"github.com/edgicode/server-admin/backend/internal/ratelimit"
 	"github.com/edgicode/server-admin/backend/internal/status"
 	"github.com/edgicode/server-admin/backend/internal/store"
+	"github.com/edgicode/server-admin/backend/internal/version"
 	"github.com/edgicode/server-admin/backend/migrations"
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
@@ -168,7 +169,7 @@ func main() {
 		addr = ":8080"
 	}
 	srv := &http.Server{Addr: addr, Handler: r, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
-	log.Printf("server-admin API listening on %s", addr)
+	log.Printf("server-admin API %s listening on %s", version.String(), addr)
 	log.Fatal(srv.ListenAndServe())
 }
 
@@ -179,8 +180,12 @@ func (a *API) routes() http.Handler {
 	r.Use(a.cors)
 	// Long-lived streams must not inherit the request timeout.
 	timeout := middleware.Timeout(30 * time.Second)
-	r.With(timeout).Get("/healthz", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]string{"status": "ok"}) })
+	r.With(timeout).Get("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]string{"status": "ok", "version": version.Version})
+	})
 	r.Route("/api/v1", func(r chi.Router) {
+		// Public build information (no secrets): release, commit, build time.
+		r.With(timeout).Get("/version", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, version.Get()) })
 		// Agent routes: authenticated per request by the server's agent credential.
 		r.With(timeout).Post("/agents/enroll", a.enrollAgent)
 		r.With(timeout).Post("/agents/heartbeat", a.heartbeat)

@@ -34,6 +34,18 @@ Requirements: Go 1.23+, Node.js 20+, PostgreSQL 16+, Docker (optional).
 
 Default local API: `http://localhost:8080`; frontend: `http://localhost:3000`.
 
+## Versioning
+
+Each component carries its own semantic version:
+
+- Backend (API + worker): `backend/VERSION`. Docker builds read it and inject it with `-ldflags`
+  (optional `--build-arg COMMIT=... --build-arg BUILD_TIME=...`). It is logged at startup and
+  served at `GET /api/v1/version` and `GET /healthz`. Keep `backend/internal/version/version.go`
+  in sync; a unit test fails when they differ.
+- Agent: `Version` in `agent/cmd/agent/main.go` (overridable with `-ldflags "-X main.Version=..."`),
+  reported with every heartbeat.
+- Frontend: `version` in `frontend/package.json`.
+
 ## Agent enrollment
 
 1. Sign in to the dashboard and create an enrollment token through the API (endpoint described in `docs/API.md`).

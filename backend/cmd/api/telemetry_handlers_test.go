@@ -1,8 +1,12 @@
 package main
 
 import (
+	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/edgicode/server-admin/backend/internal/version"
 )
 
 // These cases are rejected before any database lookup, so a nil store is fine.
@@ -41,5 +45,23 @@ func TestParseTimeParam(t *testing.T) {
 	}
 	if v, err := parseTimeParam("2026-11-02T10:00:00Z"); err != nil || v.Hour() != 10 {
 		t.Fatalf("parse failed: %v", err)
+	}
+}
+
+func TestVersionEndpoints(t *testing.T) {
+	a := &API{}
+	srv := httptest.NewServer(a.routes())
+	defer srv.Close()
+	for _, path := range []string{"/healthz", "/api/v1/version"} {
+		res, err := http.Get(srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var body map[string]any
+		_ = json.NewDecoder(res.Body).Decode(&body)
+		res.Body.Close()
+		if res.StatusCode != 200 || body["version"] != version.Version {
+			t.Fatalf("%s: %d %v", path, res.StatusCode, body)
+		}
 	}
 }
