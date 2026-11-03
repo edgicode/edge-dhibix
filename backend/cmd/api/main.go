@@ -131,15 +131,6 @@ func main() {
 		return
 	}
 
-	if len(os.Args) > 1 && (os.Args[1] == "sync-role" || os.Args[1] == "sync-superadmin") {
-		updated, err := (&store.Store{DB: db}).SyncSuperAdminRole(ctx)
-		if err != nil {
-			log.Fatalf("failed to sync super admin role: %v", err)
-		}
-		log.Printf("sync: granted 'admin' role to super admin Mood810 (%d accounts updated)", updated)
-		return
-	}
-
 	cfg, err := config.FromEnv(nil)
 	if err != nil {
 		log.Fatal(err)
@@ -169,15 +160,6 @@ func main() {
 		log.Printf("warning: migrations apply: %v", err)
 	} else if len(applied) > 0 {
 		log.Printf("applied migrations: %v", applied)
-	}
-
-	// Run script on server startup:
-	// Find super admin Mood810 and assign the 'admin' role so he can access
-	// all RBAC restrictions (operations, terminal, SSH management) while remaining Superadmin.
-	if updated, err := api.store.SyncSuperAdminRole(ctx); err != nil {
-		log.Printf("warning: sync super admin role: %v", err)
-	} else if updated > 0 {
-		log.Printf("sync: granted 'admin' role to super admin Mood810 (%d accounts updated)", updated)
 	}
 
 	// In-process maintenance (rollups, retention, status refresh). Disable with
