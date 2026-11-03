@@ -37,9 +37,7 @@ export default function UserSettingsPage() {
             <h1 className="page-title" style={{ margin: "0 0 6px" }}>
               User Settings
             </h1>
-            <p className="muted" style={{ margin: 0, fontSize: 13 }}>
-              Manage your administrator credentials, multi-factor authentication, and security keys.
-            </p>
+
           </div>
         </div>
 
@@ -51,7 +49,7 @@ export default function UserSettingsPage() {
             </div>
 
             <div style={{ display: "flex", flexDirection: "column" }}>
-              {/* Update Password */}
+              {/* Account Password */}
               <div
                 style={{
                   display: "flex",
@@ -66,7 +64,7 @@ export default function UserSettingsPage() {
                 <div style={{ minWidth: 220, flex: 1 }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                     <KeyRound size={16} style={{ color: "var(--accent)" }} />
-                    <div style={{ fontWeight: 600, fontSize: 14, color: "#fff" }}>Update password</div>
+                    <div style={{ fontWeight: 600, fontSize: 14, color: "#fff" }}>Account Password</div>
                   </div>
                 </div>
                 <Link
