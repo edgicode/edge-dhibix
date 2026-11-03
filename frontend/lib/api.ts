@@ -333,3 +333,75 @@ export function terminalWsUrl(path:string, ticket:string, cols:number, rows:numb
   const base = API_URL.replace(/^http/, "ws");
   return `${base}${path}?ticket=${encodeURIComponent(ticket)}&cols=${cols}&rows=${rows}`;
 }
+
+// ---------------------------------------------------------------------------
+// Phase 4: processes, services, Docker, logs and networking administration.
+// Every call is an allowlisted, audited operation executed by the agent.
+// Destructive actions (signal, service/container action, image removal)
+// must be sent with confirm:true after explicit user confirmation.
+
+export type ProcessInfo = {
+  pid:number; ppid:number; name:string; state:string; user:string; uid:number;
+  cpu_percent:number; mem_percent:number; rss_bytes:number; threads:number;
+  started_at?:string; runtime_seconds:number; command:string; self?:boolean;
+};
+export type ProcessListResult = { processes:ProcessInfo[]; total:number; truncated:boolean; memory_total_bytes:number; collected_at:string; agent_pid?:number };
+export type ProcessSignal = "TERM" | "KILL" | "HUP" | "INT";
+export const processList = (serverId:string) => executeOperation<ProcessListResult>(serverId, "process.list", {});
+export const processSignal = (serverId:string, pid:number, signal:ProcessSignal) =>
+  executeOperation<{ pid:number; signal:string; name:string; exited:boolean }>(serverId, "process.signal", { pid, signal }, { confirm: true });
+
+export type ServiceInfo = { unit:string; load:string; active:string; sub:string; description:string; enabled:string };
+export type ServiceAction = "start" | "stop" | "restart" | "reload" | "enable" | "disable";
+export const serviceList = (serverId:string) => executeOperation<{ services:ServiceInfo[] }>(serverId, "service.list", {});
+export const serviceStatus = (serverId:string, unit:string) =>
+  executeOperation<{ unit:string; properties:Record<string,string>; uptime_seconds?:number }>(serverId, "service.status", { unit });
+export const serviceConfig = (serverId:string, unit:string) =>
+  executeOperation<{ unit:string; content:string; truncated:boolean }>(serverId, "service.config", { unit });
+export const serviceLogs = (serverId:string, unit:string, lines = 200) =>
+  executeOperation<{ unit:string; lines:string[]; truncated:boolean }>(serverId, "service.logs", { unit, lines });
+export const serviceAction = (serverId:string, unit:string, action:ServiceAction) =>
+  executeOperation<{ unit:string; action:string; active:string; sub:string; enabled:string }>(serverId, "service.action", { unit, action }, { confirm: true, timeoutMs: 5 * 60_000 });
+
+export type DockerInfoResult = { available:boolean; error?:string; info?:Record<string,unknown>; version?:Record<string,unknown>; disk_usage?:Record<string,unknown> };
+export type DockerContainer = { id:string; full_id:string; name:string; image:string; command:string; created:string; state:string; status:string; ports:string[]; compose_project?:string };
+export type DockerStats = { cpu_percent:number; memory_bytes:number; memory_limit_bytes:number; memory_percent:number; net_rx_bytes:number; net_tx_bytes:number; block_read_bytes:number; block_write_bytes:number; pids:number };
+export type DockerImage = { id:string; full_id:string; tags:string[]|null; size:number; created:string; containers:number };
+export type DockerVolume = { name:string; driver:string; mountpoint:string; created:string; scope:string };
+export type DockerNetwork = { id:string; name:string; driver:string; scope:string; internal:boolean; subnets:string[]|null; containers:number };
+export type DockerEvent = { time:string; type:string; action:string; [k:string]:unknown };
+export type ContainerAction = "start" | "stop" | "restart" | "pause" | "unpause";
+export const dockerInfo = (serverId:string) => executeOperation<DockerInfoResult>(serverId, "docker.info", {});
+export const dockerContainers = (serverId:string, all = true) => executeOperation<{ containers:DockerContainer[] }>(serverId, "docker.containers", { all });
+export const dockerInspect = (serverId:string, id:string) => executeOperation<{ container:Record<string,unknown> }>(serverId, "docker.inspect", { id });
+export const dockerStats = (serverId:string, id:string) => executeOperation<DockerStats>(serverId, "docker.stats", { id });
+export const dockerLogs = (serverId:string, id:string, lines = 200) => executeOperation<{ id:string; lines:string[]; truncated:boolean }>(serverId, "docker.logs", { id, lines });
+export const dockerImages = (serverId:string) => executeOperation<{ images:DockerImage[] }>(serverId, "docker.images", {});
+export const dockerVolumes = (serverId:string) => executeOperation<{ volumes:DockerVolume[] }>(serverId, "docker.volumes", {});
+export const dockerNetworks = (serverId:string) => executeOperation<{ networks:DockerNetwork[] }>(serverId, "docker.networks", {});
+export const dockerEvents = (serverId:string, sinceMinutes = 60) => executeOperation<{ events:DockerEvent[]; truncated:boolean; since_minutes:number }>(serverId, "docker.events", { since_minutes: sinceMinutes });
+export const dockerAction = (serverId:string, id:string, action:ContainerAction) =>
+  executeOperation<{ id:string; action:string; state:string }>(serverId, "docker.action", { id, action }, { confirm: true, timeoutMs: 5 * 60_000 });
+export const dockerImagePull = (serverId:string, image:string) =>
+  executeOperation<{ image:string; status:string }>(serverId, "docker.image_pull", { image }, { timeoutMs: 10 * 60_000 });
+export const dockerImageRemove = (serverId:string, id:string, force = false) =>
+  executeOperation<{ id:string; removed:number }>(serverId, "docker.image_remove", { id, force }, { confirm: true, timeoutMs: 10 * 60_000 });
+
+export type LogFile = { path:string; size:number; mod_time:string };
+export type LogPriority = "emerg" | "alert" | "crit" | "err" | "warning" | "notice" | "info" | "debug";
+export type LogQuery = { source:"journal"|"file"; unit?:string; path?:string; lines?:number; grep?:string; priority?:LogPriority; since_hours?:number };
+export const logSources = (serverId:string) => executeOperation<{ journal:boolean; files:LogFile[] }>(serverId, "log.sources", {});
+export const logQuery = (serverId:string, q:LogQuery) => {
+  const params:Record<string,unknown> = { source: q.source };
+  for (const [k, v] of Object.entries(q)) if (k !== "source" && v !== undefined && v !== "" && v !== 0) params[k] = v;
+  return executeOperation<{ source:string; lines:string[]; truncated:boolean }>(serverId, "log.query", params);
+};
+
+export type NetInterface = { name:string; mac:string; mtu:number; up:boolean; loopback:boolean; addresses:string[] };
+export type NetRoute = { iface:string; destination:string; gateway:string; mask:string; metric:number; default:boolean };
+export type ListenSocket = { proto:string; address:string; port:number; pid?:number; process?:string };
+export type NetInfoResult = { hostname:string; interfaces:NetInterface[]; routes:NetRoute[]; dns:{ servers:string[]; search:string[] }; listening:ListenSocket[]|null; container_namespace:boolean };
+export type NetCheckResult = { host:string; resolved:boolean; addresses?:string[]; dns_ms?:number; dns_error?:string; port?:number; reachable?:boolean; connect_ms?:number; connect_error?:string };
+export const netInfo = (serverId:string) => executeOperation<NetInfoResult>(serverId, "net.info", {});
+export const netCheck = (serverId:string, host:string, port?:number) =>
+  executeOperation<NetCheckResult>(serverId, "net.check", port ? { host, port } : { host });
