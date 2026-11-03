@@ -3,8 +3,7 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { Shell } from "../../components/shell";
-import { api, Server } from "../../lib/api";
-import { StatusPill } from "../../components/telemetry";
+import { api, Server, statusInfo } from "../../lib/api";
 import { RefreshCw, Plus, AlertCircle } from "lucide-react";
 
 export default function Dashboard() {
@@ -126,11 +125,19 @@ export default function Dashboard() {
                       </td>
                       <td data-label="OS">{s.os || "—"}</td>
                       <td data-label="Status">
-                        <StatusPill status={s.status} />
+                        <span
+                          style={{
+                            color: s.status === "online" ? "#78e0b0" : s.status === "stale" ? "#f4c27b" : s.status === "offline" || s.status === "disconnected" ? "#f59aa3" : "#a9b4c2",
+                            fontWeight: 500,
+                            fontSize: 13,
+                          }}
+                        >
+                          {statusInfo(s.status).label}
+                        </span>
                       </td>
                       <td className="row-action">
                         <Link className="btn secondary touch" href={`/servers/${s.id}/overview`}>
-                          Open →
+                          Open
                         </Link>
                       </td>
                     </tr>
