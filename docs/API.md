@@ -148,3 +148,144 @@ Header: `Authorization: Bearer <token>`
 ### Users Roster
 `GET /api/v1/users`
 Header: `Authorization: Bearer <token>`
+
+
+## Operations (Phase 1)
+
+Operations are named, allowlisted jobs executed by the agent. The API never
+sends arbitrary commands: each type is validated by the API and again by the
+agent, and only types the agent advertises in its capabilities are dispatched.
+All dashboard routes accept the admin token or a user session
+(`Authorization: Bearer <token>`).
+
+### Lifecycle
+
+```text
+queued -> pending -> running -> succeeded | failed | cancelled | timed_out
+queued -> cancelled | timed_out | failed   (before delivery)
+```
+
+`queued` and `pending` are owned by the API; the agent reports `running` and
+terminal states. Queued operations expire after 10 minutes if no agent polls.
+The deadline is the execution timeout plus a 30 s result grace period.
+
+### Allowlisted types
+
+| Type | Default / max timeout | Params |
+|---|---|---|
+| `agent.ping` | 30 s / 2 min | none (optional echo) |
+| `system.inventory` | 60 s / 5 min | none |
+
+`GET /api/v1/operations/types` returns `{"protocol_version":1,"types":[{type,title,description,destructive,privileged,default_timeout_seconds,max_timeout_seconds}]}`.
+
+### `GET /api/v1/servers/{id}/capabilities`
+
+Agent operations state plus `available` and `unavailable` (each unavailable
+entry carries a human-readable `reason`, e.g. agent too old, helper missing,
+credential revoked).
+
+### `POST /api/v1/servers/{id}/operations`
+
+Optional header: `Idempotency-Key` (max 128 chars). Replaying the same key
+returns the existing operation with `200` instead of `201`.
+
+```json
+{ "type": "system.inventory", "params": {}, "timeout_seconds": 60, "confirm": false }
+```
+
+Unknown fields are rejected. Responses:
+
+| Code | Meaning |
+|---|---|
+| 201 | Operation created (body: Operation) |
+| 200 | Idempotent replay of an existing operation |
+| 400 | Invalid JSON, unknown type, bad Idempotency-Key |
+| 409 | Agent cannot run this type (`reason` in message) |
+| 422 | Parameters or timeout failed validation |
+| 428 | Destructive type sent without `"confirm": true` |
+| 429 | More than 32 operations in flight for this server |
+
+Operation object:
+
+```json
+{
+  "id": "UUID", "server_id": "UUID", "type": "system.inventory", "params": {},
+  "status": "running", "progress": 40, "message": "detecting package managers",
+  "requested_by": "user:mood810", "requested_by_user_id": "UUID",
+  "timeout_seconds": 60, "attempt": 1, "retry_of": null,
+  "created_at": "...", "updated_at": "...", "dispatched_at": "...", "started_at": "...",
+  "completed_at": null, "deadline_at": "...",
+  "cancel_requested_at": null, "cancel_requested_by": "",
+  "output_summary": "", "result": null, "error": ""
+}
+```
+
+### `GET /api/v1/servers/{id}/operations`
+
+Query: `status`, `type`, `active=true`, `limit` (1-200), `before` (cursor).
+Returns `{"operations":[Operation]}`.
+
+### `GET /api/v1/servers/{id}/operations/{job_id}`
+
+Returns `{"operation":Operation,"events":[{id,created_at,kind,status,progress,message,actor}]}`.
+`404` if the operation does not belong to this server.
+
+### `POST /api/v1/servers/{id}/operations/{job_id}/cancel`
+
+Requests cancellation. Queued operations are cancelled immediately; delivered
+ones are cancelled on the agent's next poll. `409` if already terminal.
+
+### `POST /api/v1/servers/{id}/operations/{job_id}/retry`
+
+Body (optional): `{"confirm": true}` for destructive types. Only `failed`,
+`cancelled` and `timed_out` operations can be retried; the new operation has
+`retry_of` set and `attempt` incremented.
+
+### Agent channel
+
+Authenticated with the agent credential and `X-Server-ID`.
+
+- `POST /api/v1/agents/operations/poll` — body
+  `{protocol_version, capabilities, held:[op ids], max_operations (1-16), wait_seconds (0-20)}`.
+  Long-polls up to 20 s; returns `{protocol_version, operations:[Assignment], cancel:[op ids], poll_after_seconds}`.
+  `426` with `min_protocol_version` if the protocol is unsupported.
+- `POST /api/v1/agents/operations/{job_id}/report` — `{status, progress, message, output_summary, result, error}`.
+  Limits: message 2 KiB, error 4 KiB, output summary 64 KiB, result 128 KiB, body 256 KiB (`413`).
+  Returns `{status, cancel_requested}`; `409` on an invalid transition.
+
+## Audit log
+
+Every operation create, cancel, retry, dispatch and completion is written to
+the audit log together with the actor and remote address.
+
+### `GET /api/v1/audit`
+
+Query parameters:
+
+| Param | Notes |
+|---|---|
+| `server_id` | UUID, narrows to one server |
+| `operation_id` | UUID |
+| `action_prefix` | e.g. `operation.` (max 64 chars) |
+| `limit` | 1-200, default 50 |
+| `before` | positive event id cursor |
+
+Response:
+
+```json
+{
+  "events": [
+    { "id": 812, "actor": "user:mood810", "action": "operation.created",
+      "server_id": "UUID", "metadata": { "operation_id": "UUID", "type": "agent.ping" },
+      "created_at": "2026-11-03T05:00:00Z" }
+  ],
+  "next_before": 763
+}
+```
+
+`next_before` is present only when a full page was returned; pass it as
+`before` to fetch the next page.
+
+### `GET /api/v1/servers/{id}/audit`
+
+Same filters (except `server_id`), scoped to one server.
