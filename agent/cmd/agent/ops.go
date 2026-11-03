@@ -435,13 +435,13 @@ func runPing(ctx context.Context, cfg Config, params json.RawMessage, _ progress
 	host, _ := os.Hostname()
 	now := time.Now().UTC()
 	res := map[string]any{
-		"agent_version":         Version,
-		"protocol_version":      ProtocolVersion,
-		"agent_time":            now,
-		"agent_uptime_seconds":  int64(time.Since(startedAt) / time.Second),
-		"hostname":              host,
-		"go_version":            runtime.Version(),
-		"echo":                  p.Message,
+		"agent_version":        Version,
+		"protocol_version":     ProtocolVersion,
+		"agent_time":           now,
+		"agent_uptime_seconds": int64(time.Since(startedAt) / time.Second),
+		"hostname":             host,
+		"go_version":           runtime.Version(),
+		"echo":                 p.Message,
 	}
 	out := fmt.Sprintf("pong from %s (agent %s)", host, Version)
 	if p.Message != "" {

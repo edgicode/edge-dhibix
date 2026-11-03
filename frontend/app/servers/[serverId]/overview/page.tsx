@@ -6,6 +6,7 @@ import { LatestMetrics, Server, formatBytes, formatBitsPerSec, formatDuration } 
 import { useLiveMetrics } from "../../../../lib/use-live-metrics";
 import { FreshnessBanner, LiveNote } from "../../../../components/live-indicator";
 import { StatusPill } from "../../../../components/telemetry";
+import { OperationsPanel } from "../../../../components/operations-panel";
 import Link from "next/link";
 import { RefreshCw, AlertCircle, Activity } from "lucide-react";
 
@@ -99,6 +100,8 @@ export default function ServerOverview({ params }: { params: Promise<{ serverId:
                   ))}
                 </dl>
               </section>
+
+              <OperationsPanel serverId={serverId} />
             </>
           )
         )}

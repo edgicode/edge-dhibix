@@ -97,3 +97,60 @@ export async function fleetLatest():Promise<FleetLatest|null> {
 export async function latestMetrics(serverId:string):Promise<LatestMetrics|null> {
   try { return await api<LatestMetrics>(`/servers/${serverId}/metrics/latest`); } catch { return null; }
 }
+
+// ---------------------------------------------------------------------------
+// Operations channel & audit (Phase 1)
+
+export type OperationStatus = "queued" | "dispatched" | "running" | "succeeded" | "failed" | "cancelled" | "timed_out" | string;
+export type OperationType = { type:string; title:string; description:string; default_timeout_seconds:number; max_timeout_seconds:number; destructive:boolean; privileged:boolean };
+export type Operation = {
+  id:string; server_id:string; type:string; params:unknown; status:OperationStatus; progress:number; message:string;
+  requested_by:string; requested_by_user_id?:string; timeout_seconds:number; attempt:number; retry_of?:string;
+  created_at:string; updated_at:string; dispatched_at?:string; started_at?:string; completed_at?:string; deadline_at:string;
+  cancel_requested_at?:string; cancel_requested_by?:string; output_summary?:string; result?:unknown; error?:string;
+};
+export type OperationEvent = { id:number; created_at:string; kind:string; status?:string; progress?:number; message:string; actor:string };
+export type HostFacts = { os_id?:string; os_version_id?:string; os_pretty_name?:string; os_family?:string; kernel?:string; arch?:string; init_system?:string; package_managers:string[]|null; firewalls:string[]|null; container_runtimes:string[]|null; tools:string[]|null; in_container:boolean };
+export type AgentCapabilities = { protocol_version:number; agent_version:string; operations:string[]; running_as_root:boolean; privileged_helper:boolean; max_concurrent:number; host:HostFacts; detected_at:string };
+export type ServerCapabilities = {
+  protocol_version:number; capabilities:AgentCapabilities|null; capabilities_updated_at?:string; last_poll_at?:string;
+  agent_version:string; agent_disconnected:boolean; available:OperationType[]; unavailable:(OperationType & { reason:string })[];
+};
+export type AuditEvent = { id:number; actor:string; action:string; server_id?:string; metadata:Record<string, unknown>|null; created_at:string };
+export type AuditPage = { events:AuditEvent[]; next_before?:number };
+export type AuditQuery = { server_id?:string; action_prefix?:string; operation_id?:string; limit?:number; before?:number };
+
+function qs(q:Record<string, string|number|undefined>):string {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== "") p.set(k, String(v));
+  const s = p.toString();
+  return s ? `?${s}` : "";
+}
+
+export const fetchOperationTypes = () => api<{ protocol_version:number; types:OperationType[] }>(`/operations/types`);
+export const fetchServerCapabilities = (serverId:string) => api<ServerCapabilities>(`/servers/${serverId}/capabilities`);
+export const fetchServerOperations = (serverId:string, q:{ status?:string; type?:string; limit?:number; before?:string } = {}) =>
+  api<{ operations:Operation[] }>(`/servers/${serverId}/operations${qs(q)}`);
+export const fetchOperation = (serverId:string, opId:string) =>
+  api<{ operation:Operation; events:OperationEvent[] }>(`/servers/${serverId}/operations/${opId}`);
+export function createOperation(serverId:string, input:{ type:string; params?:unknown; timeout_seconds?:number; confirm?:boolean }, idempotencyKey?:string) {
+  const headers:Record<string,string> = {};
+  if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
+  return api<Operation>(`/servers/${serverId}/operations`, { method:"POST", body:JSON.stringify(input), headers });
+}
+export const cancelOperation = (serverId:string, opId:string) => api<Operation>(`/servers/${serverId}/operations/${opId}/cancel`, { method:"POST", body:"{}" });
+export const retryOperation = (serverId:string, opId:string, confirm = false) =>
+  api<Operation>(`/servers/${serverId}/operations/${opId}/retry`, { method:"POST", body:JSON.stringify({ confirm }) });
+export const fetchGlobalAudit = (q:AuditQuery = {}) => api<AuditPage>(`/audit${qs(q)}`);
+export const fetchServerAudit = (serverId:string, q:Omit<AuditQuery, "server_id"> = {}) => api<AuditPage>(`/servers/${serverId}/audit${qs(q)}`);
+
+/** Pill tone for an operation status. */
+export function operationTone(status:string):"ok"|"warn"|"bad"|"idle" {
+  switch (status) {
+    case "succeeded": return "ok";
+    case "running": case "dispatched": return "warn";
+    case "failed": case "timed_out": return "bad";
+    default: return "idle";
+  }
+}
+export const isActiveOperation = (s:string) => s === "queued" || s === "dispatched" || s === "running";

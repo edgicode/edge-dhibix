@@ -12,6 +12,7 @@ package main
 //	POST /api/v1/servers/{id}/operations/{opId}/cancel
 //	POST /api/v1/servers/{id}/operations/{opId}/retry
 //	GET  /api/v1/servers/{id}/audit
+//	GET  /api/v1/audit
 //
 // Agent routes (agent credential + X-Server-ID):
 //
@@ -24,11 +25,13 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 
 	"github.com/edgicode/server-admin/backend/internal/operations"
 	"github.com/edgicode/server-admin/backend/internal/store"
@@ -56,6 +59,7 @@ func (a *API) operationRoutes(r chi.Router) {
 	r.Post("/servers/{id}/operations/{opId}/cancel", a.cancelOperation)
 	r.Post("/servers/{id}/operations/{opId}/retry", a.retryOperation)
 	r.Get("/servers/{id}/audit", a.serverAudit)
+	r.Get("/audit", a.globalAudit)
 }
 
 func (a *API) operationTypes(w http.ResponseWriter, r *http.Request) {
@@ -299,25 +303,83 @@ func (a *API) retryOperation(w http.ResponseWriter, r *http.Request) {
 	a.enqueue(w, r, id, in, prev.ID, prev.Attempt+1)
 }
 
-func (a *API) serverAudit(w http.ResponseWriter, r *http.Request) {
-	id, _, ok := a.serverParam(w, r)
-	if !ok {
-		return
+// parseAuditFilter reads the shared audit query parameters:
+// operation_id, action_prefix, limit (1-200) and before (positive id cursor).
+func parseAuditFilter(q url.Values) (store.AuditFilter, error) {
+	f := store.AuditFilter{OperationID: strings.TrimSpace(q.Get("operation_id")), ActionPrefix: strings.TrimSpace(q.Get("action_prefix"))}
+	if len(f.ActionPrefix) > 64 {
+		return f, errors.New("action_prefix must be at most 64 characters")
 	}
-	q := r.URL.Query()
-	f := store.AuditFilter{ServerID: id, OperationID: q.Get("operation_id"), ActionPrefix: q.Get("action_prefix")}
+	if f.OperationID != "" {
+		if _, err := uuid.Parse(f.OperationID); err != nil {
+			return f, errors.New("operation_id must be a UUID")
+		}
+	}
 	if l := q.Get("limit"); l != "" {
-		f.Limit, _ = strconv.Atoi(l)
+		n, err := strconv.Atoi(l)
+		if err != nil || n < 1 || n > 200 {
+			return f, errors.New("limit must be between 1 and 200")
+		}
+		f.Limit = n
 	}
 	if b := q.Get("before"); b != "" {
-		f.BeforeID, _ = strconv.ParseInt(b, 10, 64)
+		n, err := strconv.ParseInt(b, 10, 64)
+		if err != nil || n < 1 {
+			return f, errors.New("invalid cursor")
+		}
+		f.BeforeID = n
 	}
+	return f, nil
+}
+
+func (a *API) writeAudit(w http.ResponseWriter, r *http.Request, f store.AuditFilter) {
 	ev, err := a.store.ListAudit(r.Context(), f)
 	if err != nil {
 		writeError(w, 500, "database error")
 		return
 	}
-	writeJSON(w, 200, map[string]any{"events": ev})
+	resp := map[string]any{"events": ev}
+	limit := f.Limit
+	if limit <= 0 {
+		limit = 50
+	}
+	if len(ev) == limit {
+		resp["next_before"] = ev[len(ev)-1].ID
+	}
+	writeJSON(w, 200, resp)
+}
+
+func (a *API) serverAudit(w http.ResponseWriter, r *http.Request) {
+	id, _, ok := a.serverParam(w, r)
+	if !ok {
+		return
+	}
+	f, err := parseAuditFilter(r.URL.Query())
+	if err != nil {
+		writeError(w, 400, err.Error())
+		return
+	}
+	f.ServerID = id
+	a.writeAudit(w, r, f)
+}
+
+// globalAudit lists audit records across all servers, optionally narrowed
+// to one server with ?server_id=.
+func (a *API) globalAudit(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	f, err := parseAuditFilter(q)
+	if err != nil {
+		writeError(w, 400, err.Error())
+		return
+	}
+	if sid := strings.TrimSpace(q.Get("server_id")); sid != "" {
+		if _, err := uuid.Parse(sid); err != nil {
+			writeError(w, 400, "server_id must be a UUID")
+			return
+		}
+		f.ServerID = sid
+	}
+	a.writeAudit(w, r, f)
 }
 
 // ---------------------------------------------------------------------------
