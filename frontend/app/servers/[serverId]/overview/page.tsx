@@ -1,33 +1,66 @@
+"use client";
+
+import React, { use, useEffect, useState } from "react";
 import { Shell } from "../../../../components/shell";
 import { api, Server, LatestMetrics, formatBytes, formatBitsPerSec } from "../../../../lib/api";
 import { StatusPill } from "../../../../components/telemetry";
 import Link from "next/link";
+import { RefreshCw, AlertCircle } from "lucide-react";
 
-export const dynamic = "force-dynamic";
+export default function ServerOverview({ params }: { params: Promise<{ serverId: string }> }) {
+  const { serverId } = use(params);
+  const [s, setServer] = useState<Server | null>(null);
+  const [metrics, setMetrics] = useState<LatestMetrics | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
-export default async function ServerOverview({ params }: { params: Promise<{ serverId: string }> }) {
-  const { serverId } = await params;
-  let s: Server | null = null;
-  let metrics: LatestMetrics | null = null;
-  let error = "";
-
-  try {
-    s = await api<Server>(`/servers/${serverId}`);
+  const loadServer = async () => {
+    setLoading(true);
+    setError("");
     try {
-      metrics = await api<LatestMetrics>(`/servers/${serverId}/metrics/latest`);
-    } catch {}
-  } catch (e) {
-    error = e instanceof Error ? e.message : "Unable to load server";
-  }
+      const serverData = await api<Server>(`/servers/${serverId}`);
+      setServer(serverData);
+      try {
+        const m = await api<LatestMetrics>(`/servers/${serverId}/metrics/latest`);
+        setMetrics(m);
+      } catch {}
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Unable to load server");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadServer();
+  }, [serverId]);
 
   return (
     <Shell>
       <main className="content">
-        <Link href="/dashboard" className="muted">
-          ← All servers
-        </Link>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+          <Link href="/dashboard" className="muted">
+            ← All servers
+          </Link>
+          <button
+            type="button"
+            className="btn secondary touch"
+            onClick={loadServer}
+            disabled={loading}
+            title="Refresh server metrics"
+          >
+            <RefreshCw size={13} className={loading ? "spin" : ""} style={{ marginRight: 5 }} />
+            Refresh
+          </button>
+        </div>
+
         {error ? (
-          <p>{error}</p>
+          <div className="auth-banner error" style={{ margin: "20px 0" }}>
+            <AlertCircle size={16} />
+            <span>{error}</span>
+          </div>
+        ) : loading && !s ? (
+          <p className="muted">Loading server details...</p>
         ) : (
           s && (
             <>

@@ -1,15 +1,19 @@
+"use client";
+
+import React, { use, useEffect, useState } from "react";
 import { ModulePage } from "../../../../components/module-page";
 import { AgentTokenButton } from "../../../../components/agent-token-button";
 import { api, Server } from "../../../../lib/api";
 
-export const dynamic = "force-dynamic";
+export default function Page({ params }: { params: Promise<{ serverId: string }> }) {
+  const { serverId } = use(params);
+  const [s, setServer] = useState<Server | null>(null);
 
-export default async function Page({ params }: { params: Promise<{ serverId: string }> }) {
-  const { serverId } = await params;
-  let s: Server | null = null;
-  try {
-    s = await api<Server>(`/servers/${serverId}`);
-  } catch {}
+  useEffect(() => {
+    api<Server>(`/servers/${serverId}`)
+      .then((data) => setServer(data))
+      .catch(() => {});
+  }, [serverId]);
 
   const serverName = s?.name || "Server";
 
