@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Archive, ArrowUp, ChevronLeft, ChevronRight, Copy, Download, Eye, EyeOff, File, FileArchive, FileCode, FileText, Folder, FolderInput,
-  FolderPlus, HardDrive, Image as ImageIcon, Info, KeyRound, Link2, MoreVertical, Pencil, RefreshCw, Save, Search, Shield, Trash2, Upload, User, X,
+  FolderPlus, HardDrive, Lock, CornerDownLeft, Image as ImageIcon, Info, KeyRound, Link2, MoreVertical, Pencil, RefreshCw, Save, Search, Shield, Trash2, Upload, User, X,
 } from "lucide-react";
 import {
   ArchiveFormat, FILE_LIST_PAGE, FILE_MAX_READ, FILE_MAX_UPLOAD, FILE_MAX_WRITE, FileDirSizeResult, FileEntry, FileListResult, FileStatResult,
@@ -12,7 +12,9 @@ import {
 } from "../lib/api";
 import { Token, archiveStem, imageMime, isArchiveName, langFor, tokenize } from "../lib/highlight";
 
-const QUICK_ROOTS = ["/var/www", "/srv", "/etc", "/home", "/opt", "/var/log", "/tmp"];
+// Secondary shortcuts (mirrors the agent's default FILE_ROOTS). The agent's
+// reported roots take precedence. "/" is the real filesystem root, not one of these.
+const QUICK_ROOTS = ["/srv", "/var/www", "/opt", "/home", "/etc", "/var/log", "/tmp"];
 const DOWNLOAD_LIMIT = 1 << 20; // 16 sequential 64 KiB reads
 const TEXT_EXT = /\.(txt|md|conf|cfg|ini|env|ya?ml|json|toml|xml|html?|css|scss|js|mjs|cjs|ts|tsx|jsx|php|py|rb|go|rs|java|c|h|cpp|sh|bash|zsh|sql|log|csv|service|socket|timer|lock|gitignore|htaccess)$/i;
 const CODE_EXT = /\.(js|mjs|cjs|ts|tsx|jsx|php|py|rb|go|rs|java|c|h|cpp|sh|bash|sql|json|ya?ml|toml|html?|css)$/i;
@@ -28,6 +30,15 @@ type Dialog =
 type UploadState = { name: string; index: number; count: number; sent: number; total: number };
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : "Request failed");
+const denied = (e: FileEntry) => e.access === "denied";
+/** Normalises a typed path: absolute, no duplicate or trailing slashes. */
+export function normalizeAbsPath(input: string): string | null {
+  const t = input.trim();
+  if (!t.startsWith("/")) return null;
+  const parts = t.split("/").filter(Boolean);
+  if (parts.includes("..")) return null;
+  return "/" + parts.filter((p) => p !== ".").join("/");
+}
 const isDir = (e: FileEntry) => e.type === "dir" || (e.type === "symlink" && !!e.target_is_dir);
 
 function iconFor(e: FileEntry) {
@@ -58,7 +69,9 @@ async function readAll(serverId: string, path: string, limit: number): Promise<U
 }
 
 export function FileManager({ serverId }: { serverId: string }) {
-  const [path, setPath] = useState("/var/www");
+  const [path, setPath] = useState("/");
+  const [pathInput, setPathInput] = useState("/");
+  const [editingPath, setEditingPath] = useState(false);
   const [listing, setListing] = useState<FileListResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -85,7 +98,7 @@ export function FileManager({ serverId }: { serverId: string }) {
     try {
       const res = await fileList(serverId, p, hidden, off);
       if (id !== reqId.current) return;
-      setListing(res); setPath(res.path); setOffset(res.offset ?? off); setError(null); setSelected(new Set());
+      setListing(res); setPath(res.path); setPathInput(res.path); setEditingPath(false); setOffset(res.offset ?? off); setError(null); setSelected(new Set());
     } catch (e) {
       if (id === reqId.current) setError(errMsg(e));
     } finally {
@@ -96,6 +109,18 @@ export function FileManager({ serverId }: { serverId: string }) {
   useEffect(() => { load(path, showHidden); }, [showHidden]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const go = (p: string) => { setQuery(""); load(p, showHidden); };
+  const writable = listing ? listing.writable !== false : false;
+  const browseOnly = !!listing?.browse_only;
+  const submitPath = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const p = normalizeAbsPath(pathInput);
+    if (!p) { setError("Enter an absolute path such as /var/www/html (no '..')."); return; }
+    go(p);
+  };
+  async function copyPath() {
+    try { await navigator.clipboard.writeText(path); setNotice(`Copied ${path}`); }
+    catch { setError("Could not copy to the clipboard"); }
+  }
   const refresh = () => load(path, showHidden, offset);
   const pageSize = listing?.page_size || FILE_LIST_PAGE;
   const total = listing?.total ?? listing?.entries.length ?? 0;
@@ -187,37 +212,58 @@ export function FileManager({ serverId }: { serverId: string }) {
 
   return (
     <div className="fm-layout">
-      <aside className="card fm-roots" aria-label="Allowed roots">
-        <div className="muted fm-label">Locations</div>
+      <nav className="card fm-roots" aria-label="Quick access">
+        <span className="muted fm-label">Quick access</span>
+        <button type="button" className={`fm-root${path === "/" ? " active" : ""}`} onClick={() => go("/")} title="Filesystem root">
+          <HardDrive size={14} /> /
+        </button>
         {roots.map((r) => (
           <button key={r} type="button" className={`fm-root${path === r || path.startsWith(r + "/") ? " active" : ""}`} onClick={() => go(r)}>
             <Folder size={14} /> {r}
           </button>
         ))}
-      </aside>
+      </nav>
 
       <div className="card fm-card">
+        <form className="fm-address" onSubmit={submitPath}>
+          {editingPath ? (
+            <input className="input mono fm-address-input" value={pathInput} autoFocus spellCheck={false} aria-label="Absolute path"
+              onChange={(e) => setPathInput(e.target.value)} onBlur={() => { if (pathInput === path) setEditingPath(false); }}
+              onKeyDown={(e) => { if (e.key === "Escape") { setPathInput(path); setEditingPath(false); } }} />
+          ) : (
+            <nav className="fm-breadcrumbs" aria-label="Directory path" onDoubleClick={() => setEditingPath(true)}>
+              <button type="button" className="fm-crumb" onClick={() => go("/")} disabled={path === "/"} title="Filesystem root">/</button>
+              {crumbs.map((c, i) => (
+                <React.Fragment key={c.path}>
+                  {i > 0 && <ChevronRight size={13} className="muted" />}
+                  <button type="button" className="fm-crumb mono" onClick={() => go(c.path)} disabled={i === crumbs.length - 1}>{c.name}</button>
+                </React.Fragment>
+              ))}
+              <button type="button" className="fm-address-edit muted" onClick={() => setEditingPath(true)} aria-label="Edit path"><Pencil size={13} /></button>
+            </nav>
+          )}
+          <button type="submit" className="btn secondary touch" disabled={loading} title="Go to path" onClick={(e) => { if (!editingPath) { e.preventDefault(); setEditingPath(true); } }}>
+            <CornerDownLeft size={14} /><span>Go</span>
+          </button>
+          <button type="button" className="btn secondary touch" onClick={copyPath} title="Copy path" aria-label="Copy path"><Copy size={14} /></button>
+        </form>
+        {listing && (browseOnly || !writable) && (
+          <div className="fm-readonly muted"><Lock size={13} />
+            {browseOnly ? "Browse-only: this directory is outside the allowed file roots. Only folders on the access list can be opened." : "Read-only location: changes are not permitted here."}
+          </div>
+        )}
         <div className="fm-toolbar">
-          <nav className="fm-breadcrumbs" aria-label="Directory path">
-            <button type="button" className="fm-crumb" onClick={() => go("/")} title="Filesystem root">/</button>
-            {crumbs.map((c, i) => (
-              <React.Fragment key={c.path}>
-                {i > 0 && <ChevronRight size={13} className="muted" />}
-                <button type="button" className="fm-crumb" onClick={() => go(c.path)} disabled={i === crumbs.length - 1}>{c.name}</button>
-              </React.Fragment>
-            ))}
-          </nav>
           <div className="fm-actions">
             <button type="button" className="btn secondary touch" disabled={!listing?.parent || loading} onClick={() => listing?.parent && go(listing.parent)} title="Up one level"><ArrowUp size={14} /></button>
             <button type="button" className="btn secondary touch" onClick={refresh} disabled={loading} title="Refresh"><RefreshCw size={14} className={loading ? "spin" : ""} /></button>
             <button type="button" className="btn secondary touch" onClick={() => setShowHidden((v) => !v)} title={showHidden ? "Hide dotfiles" : "Show dotfiles"}>
               {showHidden ? <EyeOff size={14} /> : <Eye size={14} />}
             </button>
-            <button type="button" className="btn secondary touch" onClick={() => setDialog({ kind: "mkdir" })} disabled={!listing}><FolderPlus size={14} /><span>Folder</span></button>
-            <button type="button" className="btn secondary touch" onClick={() => setDialog({ kind: "newfile" })} disabled={!listing}><FileText size={14} /><span>File</span></button>
-            <label className="btn touch fm-upload" aria-disabled={!listing || busy}>
+            <button type="button" className="btn secondary touch" onClick={() => setDialog({ kind: "mkdir" })} disabled={!writable}><FolderPlus size={14} /><span>Folder</span></button>
+            <button type="button" className="btn secondary touch" onClick={() => setDialog({ kind: "newfile" })} disabled={!writable}><FileText size={14} /><span>File</span></button>
+            <label className="btn touch fm-upload" aria-disabled={!writable || busy}>
               <Upload size={14} /><span>Upload</span>
-              <input ref={uploadRef} type="file" multiple hidden disabled={!listing || busy} onChange={(e) => upload(e.target.files)} />
+              <input ref={uploadRef} type="file" multiple hidden disabled={!writable || busy} onChange={(e) => upload(e.target.files)} />
             </label>
           </div>
         </div>
@@ -268,10 +314,11 @@ export function FileManager({ serverId }: { serverId: string }) {
           {!listing && loading && <li className="fm-empty muted">Loading…</li>}
           {listing && entries.length === 0 && <li className="fm-empty muted">{query ? "No matches" : "This folder is empty"}{!showHidden && listing.hidden_count > 0 ? ` (${listing.hidden_count} hidden)` : ""}</li>}
           {entries.map((e) => (
-            <li key={e.path} className={`fm-row${selected.has(e.path) ? " selected" : ""}`}>
-              <input type="checkbox" aria-label={`Select ${e.name}`} checked={selected.has(e.path)} onChange={() => toggle(e.path)} />
-              <span className="fm-icon">{iconFor(e)}</span>
-              <button type="button" className="fm-name" title={e.symlink_target ? `${e.name} → ${e.symlink_target}` : e.name}
+            <li key={e.path} className={`fm-row${selected.has(e.path) ? " selected" : ""}${denied(e) ? " denied" : ""}`}>
+              <input type="checkbox" aria-label={`Select ${e.name}`} checked={selected.has(e.path)} onChange={() => toggle(e.path)} disabled={browseOnly} />
+              <span className="fm-icon">{denied(e) ? <Lock size={18} /> : iconFor(e)}</span>
+              <button type="button" className="fm-name" title={denied(e) ? `${e.path} is outside the allowed file roots` : e.symlink_target ? `${e.name} → ${e.symlink_target}` : e.name}
+                disabled={denied(e)}
                 onClick={() => (isDir(e) ? go(e.path) : e.type === "file" ? (imageMime(e.name) ? setPreview(e) : setEditing(e)) : setProps(e))}>
                 {e.name}{e.symlink_target && <span className="muted"> → {e.symlink_target}</span>}
               </button>
@@ -280,8 +327,8 @@ export function FileManager({ serverId }: { serverId: string }) {
               <span className="fm-col-owner muted">{e.owner || e.uid}:{e.group || e.gid}</span>
               <span className="fm-col-date muted">{new Date(e.mod_time).toLocaleString()}</span>
               <span className="fm-menu-wrap">
-                <button type="button" className="icon-btn" aria-label={`Actions for ${e.name}`} onClick={() => setMenu(menu === e.path ? null : e.path)}><MoreVertical size={18} /></button>
-                {menu === e.path && (
+                {!browseOnly && <button type="button" className="icon-btn" aria-label={`Actions for ${e.name}`} onClick={() => setMenu(menu === e.path ? null : e.path)}><MoreVertical size={18} /></button>}
+                {!browseOnly && menu === e.path && (
                   <div className="fm-menu" role="menu" onClick={() => setMenu(null)}>
                     {e.type === "file" && imageMime(e.name) && <button role="menuitem" onClick={() => setPreview(e)}><ImageIcon size={14} /> Preview</button>}
                     {e.type === "file" && <button role="menuitem" onClick={() => setEditing(e)}><Pencil size={14} /> Open / edit</button>}

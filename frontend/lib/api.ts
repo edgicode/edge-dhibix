@@ -162,8 +162,8 @@ export const isActiveOperation = (s:string) => s === "queued" || s === "dispatch
 export type FileEntry = {
   name:string; path:string; type:"file"|"dir"|"symlink"|"other"|string; size:number; mode:string; permissions:string;
   uid:number; gid:number; owner?:string; group?:string; mod_time:string; symlink_target?:string; target_is_dir?:boolean;
-};
-export type FileListResult = { path:string; parent:string; entries:FileEntry[]; truncated:boolean; hidden_count:number; self:FileEntry; roots:string[]; offset?:number; total?:number; page_size?:number };
+  access?:"allowed"|"browse"|"denied" };
+export type FileListResult = { path:string; parent:string; entries:FileEntry[]; truncated:boolean; hidden_count:number; self:FileEntry; roots:string[]; offset?:number; total?:number; page_size?:number; browse_only?:boolean; writable?:boolean };
 export type FileDirSizeResult = { path:string; size:number; files:number; dirs:number; other:number; skipped:number; truncated:boolean };
 export type FileArchiveResult = { path:string; format:string; files:number; input_bytes:number; size:number; skipped:number };
 export type FileExtractResult = { path:string; dest:string; format:string; files:number; dirs:number; bytes:number; skipped:number };

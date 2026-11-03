@@ -98,7 +98,7 @@ func runFileUpload(ctx context.Context, cfg Config, params json.RawMessage, _ pr
 	if p.Offset < 0 || p.Offset+int64(len(data)) > fileMaxUpload {
 		return opResult{}, fmt.Errorf("uploads are limited to %d bytes", fileMaxUpload)
 	}
-	c := newFSCtx(cfg)
+	c := newFSCtxW(cfg)
 	r, err := c.resolveLeaf(p.Path)
 	if err != nil {
 		return opResult{}, err
@@ -377,15 +377,16 @@ func runFileArchive(ctx context.Context, cfg Config, params json.RawMessage, pro
 	if p.Format != "zip" && p.Format != "tar" && p.Format != "tar.gz" {
 		return opResult{}, errors.New("format must be zip, tar or tar.gz")
 	}
-	c := newFSCtx(cfg)
+	c := newFSCtxW(cfg)
 	dest, err := c.resolveLeaf(p.Dest)
 	if err != nil {
 		return opResult{}, fmt.Errorf("dest: %v", err)
 	}
 	srcs := make([]resolved, 0, len(p.Sources))
 	names := map[string]bool{}
+	rc := newFSCtx(cfg) // sources are only read; read-only roots may be archived
 	for _, s := range p.Sources {
-		r, err := c.resolveLeaf(s)
+		r, err := rc.resolveLeaf(s)
 		if err != nil {
 			return opResult{}, fmt.Errorf("%s: %v", s, err)
 		}
@@ -674,7 +675,7 @@ func runFileExtract(ctx context.Context, cfg Config, params json.RawMessage, pro
 	if err := decodeParams(params, &p); err != nil {
 		return opResult{}, err
 	}
-	c := newFSCtx(cfg)
+	c := newFSCtxW(cfg)
 	src, err := c.resolveFollow(p.Path)
 	if err != nil {
 		return opResult{}, err

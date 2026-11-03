@@ -51,6 +51,10 @@ const (
 // defaultFileRoots applies when FILE_ROOTS is unset.
 var defaultFileRoots = []string{"/srv", "/var/www", "/opt", "/home", "/etc", "/var/log", "/tmp"}
 
+// defaultReadOnlyRoots are browsable but never writable unless
+// FILE_READONLY_ROOTS overrides them (set it to "none" to allow writes).
+var defaultReadOnlyRoots = []string{"/etc", "/var/log"}
+
 func init() {
 	for k, h := range map[string]handler{
 		"file.list": runFileList, "file.stat": runFileStat, "file.read": runFileRead, "file.write": runFileWrite,
@@ -64,9 +68,21 @@ func init() {
 
 // fileRoots parses FILE_ROOTS (comma or colon separated absolute paths).
 func fileRoots() []string {
-	v := strings.TrimSpace(os.Getenv("FILE_ROOTS"))
+	return parseRootList("FILE_ROOTS", defaultFileRoots)
+}
+
+// readOnlyRoots parses FILE_READONLY_ROOTS. "none" disables the list.
+func readOnlyRoots() []string {
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("FILE_READONLY_ROOTS")), "none") {
+		return nil
+	}
+	return parseRootList("FILE_READONLY_ROOTS", defaultReadOnlyRoots)
+}
+
+func parseRootList(env string, def []string) []string {
+	v := strings.TrimSpace(os.Getenv(env))
 	if v == "" {
-		return defaultFileRoots
+		return def
 	}
 	out := []string{}
 	for _, r := range strings.FieldsFunc(v, func(c rune) bool { return c == ',' || c == ':' }) {
@@ -87,6 +103,55 @@ var errNotAllowed = errors.New("path is outside the agent's allowed file roots")
 type fsCtx struct {
 	hostRoot string   // "" when the agent sees the host filesystem directly
 	roots    []string // resolved local root paths
+	ro       []string // resolved local read-only roots
+	write    bool     // context is used by a mutating operation
+}
+
+var errReadOnly = errors.New("this location is read-only (FILE_READONLY_ROOTS); writes are not permitted here")
+
+// newFSCtxW returns a context for mutating operations: resolveLeaf refuses
+// paths inside read-only roots.
+func newFSCtxW(cfg Config) *fsCtx {
+	c := newFSCtx(cfg)
+	c.write = true
+	return c
+}
+
+// readOnly reports whether a resolved local path is inside a read-only root.
+func (c *fsCtx) readOnly(local string) bool {
+	for _, r := range c.ro {
+		if within(local, r) {
+			return true
+		}
+	}
+	return false
+}
+
+// ancestorOfRoot reports whether a resolved local directory is a strict
+// ancestor of an allowed root (e.g. "/" or "/var" for "/var/www"). Such
+// directories may be browsed read-only so the real tree is navigable.
+func (c *fsCtx) ancestorOfRoot(local string) bool {
+	for _, r := range c.roots {
+		if local != r && (local == "/" || strings.HasPrefix(r, local+"/")) {
+			return true
+		}
+	}
+	return false
+}
+
+// access classifies a resolved local path: "allowed" inside a root,
+// "browse" for ancestors of a root, "denied" otherwise.
+func (c *fsCtx) access(local string) string {
+	if sensitive(c.logical(local)) {
+		return "denied"
+	}
+	if c.rootOf(local) != "" {
+		return "allowed"
+	}
+	if c.ancestorOfRoot(local) {
+		return "browse"
+	}
+	return "denied"
 }
 
 func newFSCtx(cfg Config) *fsCtx {
@@ -98,6 +163,11 @@ func newFSCtx(cfg Config) *fsCtx {
 		local := c.local(r)
 		if real, err := filepath.EvalSymlinks(local); err == nil {
 			c.roots = append(c.roots, real)
+		}
+	}
+	for _, r := range readOnlyRoots() {
+		if real, err := filepath.EvalSymlinks(c.local(r)); err == nil {
+			c.ro = append(c.ro, real)
 		}
 	}
 	return c
@@ -247,6 +317,9 @@ func (c *fsCtx) resolveLeaf(p string) (resolved, error) {
 	if r.Local == r.Root {
 		return resolved{}, errors.New("an allowed file root itself cannot be modified")
 	}
+	if c.write && c.readOnly(r.Local) {
+		return resolved{}, errReadOnly
+	}
 	return r, nil
 }
 
@@ -344,6 +417,8 @@ type fileEntry struct {
 	ModTime       time.Time `json:"mod_time"`
 	SymlinkTarget string    `json:"symlink_target,omitempty"`
 	TargetIsDir   bool      `json:"target_is_dir,omitempty"`
+	// Access is "allowed", "browse" (read-only ancestor of a root) or "denied".
+	Access string `json:"access,omitempty"`
 }
 
 func entryType(m fs.FileMode) string {
@@ -474,6 +549,17 @@ func runFileList(ctx context.Context, cfg Config, params json.RawMessage, _ prog
 	}
 	c := newFSCtx(cfg)
 	r, err := c.resolveFollow(p.Path)
+	browse := false
+	if errors.Is(err, errNotAllowed) {
+		// Not inside a root: allow read-only browsing of ancestors of roots
+		// ("/", "/var", ...) so the real filesystem tree is navigable.
+		lp, _ := cleanLogical(p.Path)
+		real, rerr := filepath.EvalSymlinks(c.local(lp))
+		if rerr != nil || !c.ancestorOfRoot(real) {
+			return opResult{}, err
+		}
+		r, err, browse = resolved{Logical: c.logical(real), Local: real}, nil, true
+	}
 	if err != nil {
 		return opResult{}, err
 	}
@@ -524,15 +610,27 @@ func runFileList(ctx context.Context, cfg Config, params json.RawMessage, _ prog
 		if err != nil {
 			continue
 		}
-		entries = append(entries, c.entry(lp, local, fi))
+		e := c.entry(lp, local, fi)
+		if browse {
+			if real, err := filepath.EvalSymlinks(local); err == nil {
+				e.Access = c.access(real)
+			} else {
+				e.Access = "denied"
+			}
+		} else {
+			e.Access = "allowed"
+		}
+		entries = append(entries, e)
 	}
 	self := c.entry(r.Logical, r.Local, st)
 	parent := ""
-	if r.Local != r.Root {
+	if r.Logical != "/" {
 		parent = path.Dir(r.Logical)
 	}
+	writable := !browse && !c.readOnly(r.Local)
 	res := map[string]any{"path": r.Logical, "parent": parent, "entries": entries, "truncated": truncated, "hidden_count": hidden, "self": self,
-		"offset": p.Offset, "total": visible, "page_size": fileMaxList, "roots": c.logicalRoots()}
+		"offset": p.Offset, "total": visible, "page_size": fileMaxList, "roots": c.logicalRoots(),
+		"browse_only": browse, "writable": writable}
 	return opResult{Output: fmt.Sprintf("%d entries in %s", len(entries), r.Logical), Result: res}, nil
 }
 
@@ -684,7 +782,7 @@ func runFileWrite(ctx context.Context, cfg Config, params json.RawMessage, _ pro
 	if len(data) > fileMaxWrite {
 		return opResult{}, fmt.Errorf("content exceeds %d bytes", fileMaxWrite)
 	}
-	c := newFSCtx(cfg)
+	c := newFSCtxW(cfg)
 	r, err := c.resolveLeaf(p.Path)
 	if err != nil {
 		return opResult{}, err
@@ -772,7 +870,7 @@ func runFileMkdir(ctx context.Context, cfg Config, params json.RawMessage, _ pro
 	if err := decodeParams(params, &p); err != nil {
 		return opResult{}, err
 	}
-	c := newFSCtx(cfg)
+	c := newFSCtxW(cfg)
 	lp, err := cleanLogical(p.Path)
 	if err != nil {
 		return opResult{}, err
@@ -815,7 +913,7 @@ func runFileRename(ctx context.Context, cfg Config, params json.RawMessage, _ pr
 	if err := decodeParams(params, &p); err != nil {
 		return opResult{}, err
 	}
-	c := newFSCtx(cfg)
+	c := newFSCtxW(cfg)
 	from, err := c.resolveLeaf(p.From)
 	if err != nil {
 		return opResult{}, fmt.Errorf("from: %v", err)
@@ -849,7 +947,7 @@ func runFileDelete(ctx context.Context, cfg Config, params json.RawMessage, prog
 	if err := decodeParams(params, &p); err != nil {
 		return opResult{}, err
 	}
-	c := newFSCtx(cfg)
+	c := newFSCtxW(cfg)
 	r, err := c.resolveLeaf(p.Path)
 	if err != nil {
 		return opResult{}, err
@@ -910,7 +1008,7 @@ func runFileChmod(ctx context.Context, cfg Config, params json.RawMessage, _ pro
 		return opResult{}, errors.New("mode must be between 0000 and 7777")
 	}
 	mode := toFileMode(uint32(v))
-	c := newFSCtx(cfg)
+	c := newFSCtxW(cfg)
 	r, err := c.resolveLeaf(p.Path)
 	if err != nil {
 		return opResult{}, err
@@ -957,7 +1055,7 @@ func runFileChown(ctx context.Context, cfg Config, params json.RawMessage, _ pro
 	if p.Owner == "" && p.Group == "" {
 		return opResult{}, errors.New("owner or group is required")
 	}
-	c := newFSCtx(cfg)
+	c := newFSCtxW(cfg)
 	ids := c.loadPrincipals()
 	uid, err := lookupID(p.Owner, ids.userByName)
 	if err != nil {
@@ -1002,7 +1100,7 @@ func runFileCopy(ctx context.Context, cfg Config, params json.RawMessage, progre
 	if err := decodeParams(params, &p); err != nil {
 		return opResult{}, err
 	}
-	c := newFSCtx(cfg)
+	c := newFSCtxW(cfg)
 	from, err := c.resolveFollow(p.From)
 	if err != nil {
 		return opResult{}, fmt.Errorf("from: %v", err)

@@ -22,3 +22,11 @@ Resolve paths relative to an explicitly configured allowed root. Reject `..`, NU
 ## Terminal
 
 A browser terminal is a privileged interactive shell. Implement a separate session broker using SSH PTY, short-lived signed session tickets, per-user permissions, session idle timeout, output limits, recording, explicit server selection and audit. Do not proxy arbitrary shell commands through the normal agent heartbeat channel.
+
+## File manager filesystem policy
+
+- `/` in the file manager is the real Linux filesystem root. The agent enumerates it on the server; nothing is hardcoded.
+- `FILE_ROOTS` is the allow-list of folders that can be opened, read and modified (default `/srv,/var/www,/opt,/home,/etc,/var/log,/tmp`). It is never used as the current directory.
+- `/` and the parents of allowed roots (for example `/var`) can be browsed read-only. Entries outside the allow-list are shown locked and can't be opened.
+- `FILE_READONLY_ROOTS` (default `/etc,/var/log`) can be read but every write, rename, delete, chmod, chown, upload, copy destination, archive destination and extract destination is refused there. Set it to `none` to allow writes.
+- Every path is canonicalised with symlink resolution before the allow-list check, `..` is rejected, and `/proc`, `/sys`, `/dev` and credential files stay blocked. These checks run in the agent, not the browser.

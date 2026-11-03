@@ -111,10 +111,10 @@ func TestListConfinedAndHidden(t *testing.T) {
 	if len(m["entries"].([]any)) != 2 {
 		t.Fatal("show_hidden did not include dotfiles")
 	}
-	if m := mustRun(t, runFileList, cfg, map[string]any{"path": "/srv"}); m["parent"] != "" {
-		t.Fatal("root must have no parent")
+	if m := mustRun(t, runFileList, cfg, map[string]any{"path": "/srv"}); m["parent"] != "/" {
+		t.Fatalf("parent of /srv must be /, got %v", m["parent"])
 	}
-	for _, p := range []string{"/outside", "/", "/srv/../outside", "relative"} {
+	for _, p := range []string{"/outside", "/outside/secret.txt", "/srv/../outside", "relative"} {
 		if _, err := run(t, runFileList, cfg, map[string]any{"path": p}); err == nil {
 			t.Errorf("list %s should fail", p)
 		}
@@ -319,5 +319,59 @@ func TestParseIDFile(t *testing.T) {
 	}
 	if id, _ := lookupID("", byName); id != -1 {
 		t.Fatal("empty lookup must be -1")
+	}
+}
+
+func TestListFilesystemRootBrowseOnly(t *testing.T) {
+	cfg, host := newTestHost(t)
+	os.MkdirAll(filepath.Join(host, "var/www/html"), 0o755)
+	os.MkdirAll(filepath.Join(host, "bin"), 0o755)
+	t.Setenv("FILE_ROOTS", "/srv,/etc,/var/www")
+	m := mustRun(t, runFileList, cfg, map[string]any{"path": "/"})
+	if m["path"] != "/" || m["parent"] != "" || m["browse_only"] != true || m["writable"] != false {
+		t.Fatalf("root listing metadata wrong: %v", m)
+	}
+	access := map[string]string{}
+	for _, e := range m["entries"].([]any) {
+		em := e.(map[string]any)
+		access[em["name"].(string)] = em["access"].(string)
+	}
+	// Real directories are listed, not just a mapped website folder.
+	for name, want := range map[string]string{"srv": "allowed", "etc": "allowed", "var": "browse", "bin": "denied", "outside": "denied"} {
+		if access[name] != want {
+			t.Errorf("%s access=%q want %q (all=%v)", name, access[name], want, access)
+		}
+	}
+	if _, ok := access["html"]; ok {
+		t.Fatal("/ must not be mapped to /var/www")
+	}
+	m = mustRun(t, runFileList, cfg, map[string]any{"path": "/var"})
+	if m["parent"] != "/" || len(m["entries"].([]any)) != 1 {
+		t.Fatalf("/var listing wrong: %v", m)
+	}
+	if _, err := run(t, runFileList, cfg, map[string]any{"path": "/bin"}); err == nil {
+		t.Fatal("/bin is outside FILE_ROOTS and must be refused")
+	}
+	if _, err := run(t, runFileMkdir, cfg, map[string]any{"path": "/var/x"}); err == nil {
+		t.Fatal("writes in a browse-only ancestor must be refused")
+	}
+}
+
+func TestReadOnlyRootsRefuseWrites(t *testing.T) {
+	cfg, host := newTestHost(t)
+	mustWrite(t, filepath.Join(host, "etc/app.conf"), "a=1")
+	t.Setenv("FILE_READONLY_ROOTS", "/etc")
+	if m := mustRun(t, runFileList, cfg, map[string]any{"path": "/etc"}); m["writable"] != false {
+		t.Fatal("/etc must report writable=false")
+	}
+	if _, err := run(t, runFileWrite, cfg, map[string]any{"path": "/etc/app.conf", "content_base64": "eA=="}); err == nil {
+		t.Fatal("write in read-only root must fail")
+	}
+	if _, err := run(t, runFileDelete, cfg, map[string]any{"path": "/etc/app.conf"}); err == nil {
+		t.Fatal("delete in read-only root must fail")
+	}
+	mustRun(t, runFileRead, cfg, map[string]any{"path": "/etc/app.conf"})
+	if m := mustRun(t, runFileList, cfg, map[string]any{"path": "/srv"}); m["writable"] != true {
+		t.Fatal("/srv must be writable")
 	}
 }
