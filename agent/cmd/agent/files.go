@@ -40,9 +40,9 @@ import (
 const (
 	fileMaxPath      = 4096
 	fileMaxName      = 255
-	fileMaxWrite     = 8 << 10
+	fileMaxWrite     = 64 << 10
 	fileMaxRead      = 64 << 10
-	fileMaxList      = 2000
+	fileMaxList      = 250
 	fileMaxCopyBytes = 1 << 30
 	fileMaxTreeNodes = 50000
 	fileMaxHashBytes = 256 << 20
@@ -56,6 +56,7 @@ func init() {
 		"file.list": runFileList, "file.stat": runFileStat, "file.read": runFileRead, "file.write": runFileWrite,
 		"file.mkdir": runFileMkdir, "file.rename": runFileRename, "file.delete": runFileDelete,
 		"file.chmod": runFileChmod, "file.chown": runFileChown, "file.copy": runFileCopy,
+		"file.upload": runFileUpload, "file.dirsize": runFileDirSize, "file.archive": runFileArchive, "file.extract": runFileExtract,
 	} {
 		handlers[k] = h
 	}
@@ -425,6 +426,7 @@ type fpPath struct {
 type fpList struct {
 	Path       string `json:"path"`
 	ShowHidden bool   `json:"show_hidden,omitempty"`
+	Offset     int    `json:"offset,omitempty"`
 }
 type fpRead struct {
 	Path   string `json:"path"`
@@ -492,8 +494,11 @@ func runFileList(ctx context.Context, cfg Config, params json.RawMessage, _ prog
 		return opResult{}, friendlyFSError(err)
 	}
 	sort.Strings(names)
+	if p.Offset < 0 {
+		p.Offset = 0
+	}
 	entries := []fileEntry{}
-	truncated, hidden := false, 0
+	truncated, hidden, visible := false, 0, 0
 	for _, n := range names {
 		if ctx.Err() != nil {
 			return opResult{}, ctx.Err()
@@ -502,13 +507,17 @@ func runFileList(ctx context.Context, cfg Config, params json.RawMessage, _ prog
 			hidden++
 			continue
 		}
-		if len(entries) >= fileMaxList {
-			truncated = true
-			break
-		}
 		lp := path.Join(r.Logical, n)
 		if sensitive(lp) {
 			continue
+		}
+		visible++
+		if visible <= p.Offset {
+			continue
+		}
+		if len(entries) >= fileMaxList {
+			truncated = true
+			continue // keep counting so the UI can show the total
 		}
 		local := filepath.Join(r.Local, n)
 		fi, err := os.Lstat(local)
@@ -522,7 +531,8 @@ func runFileList(ctx context.Context, cfg Config, params json.RawMessage, _ prog
 	if r.Local != r.Root {
 		parent = path.Dir(r.Logical)
 	}
-	res := map[string]any{"path": r.Logical, "parent": parent, "entries": entries, "truncated": truncated, "hidden_count": hidden, "self": self, "roots": c.logicalRoots()}
+	res := map[string]any{"path": r.Logical, "parent": parent, "entries": entries, "truncated": truncated, "hidden_count": hidden, "self": self,
+		"offset": p.Offset, "total": visible, "page_size": fileMaxList, "roots": c.logicalRoots()}
 	return opResult{Output: fmt.Sprintf("%d entries in %s", len(entries), r.Logical), Result: res}, nil
 }
 

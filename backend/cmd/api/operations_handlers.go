@@ -173,6 +173,12 @@ func (a *API) enqueue(w http.ResponseWriter, r *http.Request, serverID string, i
 		writeError(w, code, err.Error())
 		return
 	}
+	// Operation-level permissions are enforced here, independently of what
+	// the dashboard shows: viewer accounts may only run read-only operations.
+	if u := userFromContext(r.Context()); u != nil && !roleMayRun(u.Role, def) {
+		writeError(w, 403, "your role does not allow "+def.Type)
+		return
+	}
 	if def.Destructive && !in.Confirm {
 		writeError(w, 428, "this operation is destructive; resend with \"confirm\": true")
 		return
@@ -539,4 +545,15 @@ func (a *API) expireOperationsLoop(ctx context.Context) {
 		case <-t.C:
 		}
 	}
+}
+
+// roleMayRun reports whether a user role may enqueue an operation. Admins and
+// operators may run anything; viewers only read-only operations. Unknown
+// roles are treated as viewers (fail closed).
+func roleMayRun(role string, d operations.Definition) bool {
+	switch role {
+	case "admin", "operator":
+		return true
+	}
+	return d.ReadOnly
 }

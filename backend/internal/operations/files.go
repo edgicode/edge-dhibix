@@ -25,11 +25,17 @@ import (
 const (
 	MaxPathLen      = 4096
 	MaxNameLen      = 255
-	MaxFileWrite    = 8 << 10  // decoded bytes per file.write
+	MaxFileWrite    = 64 << 10 // decoded bytes per file.write / file.upload chunk
 	MaxFileRead     = 64 << 10 // bytes per file.read
-	MaxListEntries  = 2000
+	MaxListEntries  = 250      // entries per file.list page (keeps results under MaxResult)
+	MaxListOffset   = 1_000_000
 	DefaultReadSize = 64 << 10
+	MaxUploadSize   = 256 << 20 // total size of a chunked upload
+	MaxArchiveItems = 200
 )
+
+// Archive formats accepted by file.archive (file.extract detects the format).
+var ArchiveFormats = map[string]bool{"tar": true, "tar.gz": true, "zip": true}
 
 // FilePathParams addresses one path.
 type FilePathParams struct {
@@ -40,6 +46,38 @@ type FilePathParams struct {
 type FileListParams struct {
 	Path       string `json:"path"`
 	ShowHidden bool   `json:"show_hidden,omitempty"`
+	// Offset skips that many (visible) entries for pagination.
+	Offset int `json:"offset,omitempty"`
+}
+
+// FileUploadParams sends one chunk of a chunked upload. Chunks are written
+// to a hidden staging file next to the target; the final chunk verifies the
+// total size (and optional SHA-256), then atomically renames it into place.
+type FileUploadParams struct {
+	Path          string `json:"path"`
+	UploadID      string `json:"upload_id"`
+	Offset        int64  `json:"offset"`
+	ContentBase64 string `json:"content_base64"`
+	Final         bool   `json:"final,omitempty"`
+	TotalSize     int64  `json:"total_size,omitempty"`
+	SHA256        string `json:"sha256,omitempty"`
+	Overwrite     bool   `json:"overwrite,omitempty"`
+	IfMatchSHA256 string `json:"if_match_sha256,omitempty"`
+}
+
+// FileArchiveParams creates an archive from one or more paths.
+type FileArchiveParams struct {
+	Sources   []string `json:"sources"`
+	Dest      string   `json:"dest"`
+	Format    string   `json:"format"`
+	Overwrite bool     `json:"overwrite,omitempty"`
+}
+
+// FileExtractParams extracts an archive into a directory.
+type FileExtractParams struct {
+	Path      string `json:"path"`
+	Dest      string `json:"dest"`
+	Overwrite bool   `json:"overwrite,omitempty"`
 }
 
 // FileReadParams reads part of a file.
@@ -104,11 +142,19 @@ type FileDeleteParams struct {
 
 func init() {
 	for _, d := range []Definition{
-		{Type: "file.list", Title: "List directory", Description: "Lists entries of a directory inside the agent's allowed file roots.",
+		{Type: "file.upload", Title: "Upload file chunk", Description: "Writes one chunk of a chunked upload (up to 64 KiB); the final chunk verifies and atomically installs the file.",
+			DefaultTimeout: 60 * time.Second, MaxTimeout: 5 * time.Minute, validate: validateFileUpload},
+		{Type: "file.dirsize", Title: "Calculate size", Description: "Totals the size and entry count of a directory tree.", ReadOnly: true,
+			DefaultTimeout: 2 * time.Minute, MaxTimeout: 10 * time.Minute, validate: validateFilePath},
+		{Type: "file.archive", Title: "Create archive", Description: "Creates a ZIP, TAR or TAR.GZ archive from files and folders within the allowed roots.",
+			DefaultTimeout: 5 * time.Minute, MaxTimeout: 30 * time.Minute, validate: validateFileArchive},
+		{Type: "file.extract", Title: "Extract archive", Description: "Extracts a ZIP, TAR, TAR.GZ archive into a folder, refusing entries that escape it.",
+			DefaultTimeout: 5 * time.Minute, MaxTimeout: 30 * time.Minute, validate: validateFileExtract},
+		{Type: "file.list", ReadOnly: true, Title: "List directory", Description: "Lists entries of a directory inside the agent's allowed file roots.",
 			DefaultTimeout: 30 * time.Second, MaxTimeout: 2 * time.Minute, validate: validateFileList},
-		{Type: "file.stat", Title: "Stat path", Description: "Returns type, size, mode, owner and modification time of a path.",
+		{Type: "file.stat", ReadOnly: true, Title: "Stat path", Description: "Returns type, size, mode, owner and modification time of a path.",
 			DefaultTimeout: 30 * time.Second, MaxTimeout: 2 * time.Minute, validate: validateFilePath},
-		{Type: "file.read", Title: "Read file", Description: "Reads up to 64 KiB of a regular file (text or base64).",
+		{Type: "file.read", ReadOnly: true, Title: "Read file", Description: "Reads up to 64 KiB of a regular file (text or base64).",
 			DefaultTimeout: 30 * time.Second, MaxTimeout: 2 * time.Minute, validate: validateFileRead},
 		{Type: "file.write", Title: "Write file", Description: "Atomically writes a file (up to 8 KiB), optionally only if unchanged since it was read.",
 			DefaultTimeout: 30 * time.Second, MaxTimeout: 2 * time.Minute, validate: validateFileWrite},
@@ -192,6 +238,104 @@ func validateFileList(p json.RawMessage) (json.RawMessage, error) {
 	var err error
 	if in.Path, err = CleanFilePath(in.Path); err != nil {
 		return nil, err
+	}
+	if in.Offset < 0 || in.Offset > MaxListOffset {
+		return nil, fmt.Errorf("offset must be between 0 and %d", MaxListOffset)
+	}
+	return marshal(in)
+}
+
+func validSHA(s string) bool {
+	return len(s) == 64 && strings.Trim(s, "0123456789abcdef") == ""
+}
+
+var uploadIDRe = regexp.MustCompile(`^[A-Za-z0-9-]{8,64}$`)
+
+func validateFileUpload(p json.RawMessage) (json.RawMessage, error) {
+	var in FileUploadParams
+	if err := decodeStrict(p, &in); err != nil {
+		return nil, err
+	}
+	var err error
+	if in.Path, err = cleanMutable(in.Path); err != nil {
+		return nil, err
+	}
+	if !uploadIDRe.MatchString(in.UploadID) {
+		return nil, errors.New("upload_id must be 8-64 letters, digits or dashes")
+	}
+	data, err := base64.StdEncoding.DecodeString(in.ContentBase64)
+	if err != nil {
+		return nil, errors.New("content_base64 is not valid base64")
+	}
+	if len(data) > MaxFileWrite {
+		return nil, fmt.Errorf("chunk exceeds %d bytes", MaxFileWrite)
+	}
+	if in.Offset < 0 || in.Offset+int64(len(data)) > MaxUploadSize {
+		return nil, fmt.Errorf("uploads are limited to %d bytes", MaxUploadSize)
+	}
+	in.SHA256, in.IfMatchSHA256 = strings.ToLower(in.SHA256), strings.ToLower(in.IfMatchSHA256)
+	if in.SHA256 != "" && !validSHA(in.SHA256) {
+		return nil, errors.New("sha256 must be a hex SHA-256 digest")
+	}
+	if in.IfMatchSHA256 != "" && !validSHA(in.IfMatchSHA256) {
+		return nil, errors.New("if_match_sha256 must be a hex SHA-256 digest")
+	}
+	if in.Final {
+		if in.TotalSize != in.Offset+int64(len(data)) {
+			return nil, errors.New("total_size must equal offset plus the final chunk length")
+		}
+	} else if in.TotalSize != 0 || in.SHA256 != "" || in.IfMatchSHA256 != "" || in.Overwrite {
+		return nil, errors.New("total_size, sha256, if_match_sha256 and overwrite are only allowed on the final chunk")
+	}
+	return marshal(in)
+}
+
+func validateFileArchive(p json.RawMessage) (json.RawMessage, error) {
+	var in FileArchiveParams
+	if err := decodeStrict(p, &in); err != nil {
+		return nil, err
+	}
+	if len(in.Sources) == 0 || len(in.Sources) > MaxArchiveItems {
+		return nil, fmt.Errorf("sources must list 1 to %d paths", MaxArchiveItems)
+	}
+	seen := map[string]bool{}
+	for i, s := range in.Sources {
+		c, err := cleanMutable(s)
+		if err != nil {
+			return nil, fmt.Errorf("sources[%d]: %v", i, err)
+		}
+		if seen[c] {
+			return nil, fmt.Errorf("sources[%d] is listed twice", i)
+		}
+		seen[c] = true
+		in.Sources[i] = c
+	}
+	var err error
+	if in.Dest, err = cleanMutable(in.Dest); err != nil {
+		return nil, fmt.Errorf("dest: %v", err)
+	}
+	if !ArchiveFormats[in.Format] {
+		return nil, errors.New("format must be zip, tar or tar.gz")
+	}
+	for _, s := range in.Sources {
+		if in.Dest == s || strings.HasPrefix(in.Dest, s+"/") {
+			return nil, errors.New("the archive cannot be created inside one of its sources")
+		}
+	}
+	return marshal(in)
+}
+
+func validateFileExtract(p json.RawMessage) (json.RawMessage, error) {
+	var in FileExtractParams
+	if err := decodeStrict(p, &in); err != nil {
+		return nil, err
+	}
+	var err error
+	if in.Path, err = CleanFilePath(in.Path); err != nil {
+		return nil, err
+	}
+	if in.Dest, err = cleanMutable(in.Dest); err != nil {
+		return nil, fmt.Errorf("dest: %v", err)
 	}
 	return marshal(in)
 }
