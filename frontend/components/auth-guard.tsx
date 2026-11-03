@@ -12,25 +12,45 @@ import {
   updateStoredUser,
   isSessionExpired,
 } from "../lib/auth";
+import { hasPasskey } from "../lib/webauthn";
 import { API_URL } from "../lib/api";
+
+export interface PendingAuthSession {
+  token: string;
+  user: User;
+  expires_at: string;
+  username?: string;
+}
 
 interface AuthContextType {
   user: User | null;
   token: string | null;
   isAuthenticated: boolean;
   isLoading: boolean;
-  login: (username: string, password: string) => Promise<{ mustChangePassword: boolean; error?: string }>;
+  login: (
+    username: string,
+    password: string
+  ) => Promise<{ mustChangePassword: boolean; requiresPasskey?: boolean; error?: string }>;
+  completePasskeyAuth: (
+    pending?: PendingAuthSession
+  ) => { mustChangePassword: boolean; error?: string };
+  getPendingAuth: () => PendingAuthSession | null;
+  clearPendingAuth: () => void;
   logout: () => Promise<void>;
-  changePassword: (currentPassword: string, newPassword: string) => Promise<{ success: boolean; error?: string }>;
+  changePassword: (
+    currentPassword: string,
+    newPassword: string
+  ) => Promise<{ success: boolean; error?: string }>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
+
+const PENDING_AUTH_KEY = "server_admin_pending_auth";
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-
   const router = useRouter();
   const pathname = usePathname();
 
@@ -83,11 +103,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (isLoading) return;
 
-    const isAuthRoute = pathname === "/auth";
-    const isChangePasswordRoute = pathname === "/auth/change-password";
+    const isAuthRoute = pathname === "/auth" || pathname === "/auth/passkey";
+    const isUpdatePasswordRoute =
+      pathname === "/auth/update-password" ||
+      pathname === "/update-password" ||
+      pathname === "/user/settings/security/update-password" ||
+      pathname === "/auth/change-password" ||
+      pathname === "/user/settings/security/change-password";
+
     const search = typeof window !== "undefined" ? window.location.search : "";
     const fullPath = (pathname || "/dashboard") + search;
-
     const authenticated = Boolean(token && user && !isSessionExpired());
 
     if (!authenticated) {
@@ -97,8 +122,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } else {
       // User is authenticated
       if (user?.must_change_password) {
-        if (!isChangePasswordRoute) {
-          router.replace(`/auth/change-password?next=${encodeURIComponent(fullPath)}`);
+        if (!isUpdatePasswordRoute) {
+          router.replace(`/auth/update-password?next=${encodeURIComponent(fullPath)}`);
         }
       } else {
         if (isAuthRoute) {
@@ -110,12 +135,47 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [isLoading, pathname, token, user, router]);
 
+  const getPendingAuth = (): PendingAuthSession | null => {
+    if (typeof window === "undefined") return null;
+    try {
+      const raw = sessionStorage.getItem(PENDING_AUTH_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const clearPendingAuth = () => {
+    if (typeof window !== "undefined") {
+      sessionStorage.removeItem(PENDING_AUTH_KEY);
+    }
+  };
+
+  const completePasskeyAuth = (
+    pending?: PendingAuthSession
+  ): { mustChangePassword: boolean; error?: string } => {
+    const authData = pending || getPendingAuth();
+    if (!authData || !authData.token || !authData.user) {
+      return { mustChangePassword: false, error: "No pending session found to complete" };
+    }
+
+    setStoredAuth(authData.token, authData.user, authData.expires_at);
+    setToken(authData.token);
+    setUser(authData.user);
+    clearPendingAuth();
+
+    return {
+      mustChangePassword: Boolean(authData.user?.must_change_password),
+    };
+  };
+
   const login = async (username: string, password: string) => {
     try {
+      const cleanUsername = username.trim();
       const res = await fetch(`${API_URL}/api/v1/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify({ username: cleanUsername, password }),
       });
 
       const contentType = res.headers.get("content-type") || "";
@@ -133,12 +193,38 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return { mustChangePassword: false, error: data.error || `Login failed (${res.status})` };
       }
 
+      // Check if user has a passkey configured
+      const userHasPasskey = hasPasskey(cleanUsername);
+
+      if (userHasPasskey) {
+        // Do NOT log the user in yet!
+        // Save pending session data in sessionStorage
+        if (typeof window !== "undefined") {
+          sessionStorage.setItem(
+            PENDING_AUTH_KEY,
+            JSON.stringify({
+              token: data.token,
+              user: data.user,
+              expires_at: data.expires_at,
+              username: cleanUsername,
+            })
+          );
+        }
+        return {
+          mustChangePassword: Boolean(data.user?.must_change_password),
+          requiresPasskey: true,
+        };
+      }
+
+      // No passkey registered, proceed with normal authentication
       setStoredAuth(data.token, data.user, data.expires_at);
       setToken(data.token);
       setUser(data.user);
+      clearPendingAuth();
 
       return {
         mustChangePassword: Boolean(data.user?.must_change_password),
+        requiresPasskey: false,
       };
     } catch (e) {
       return { mustChangePassword: false, error: e instanceof Error ? e.message : "Network error" };
@@ -158,6 +244,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     } finally {
       clearStoredAuth();
+      clearPendingAuth();
       setToken(null);
       setUser(null);
       router.replace("/auth");
@@ -171,7 +258,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return { success: false, error: "Authentication required" };
       }
 
-      const res = await fetch(`${API_URL}/api/v1/auth/change-password`, {
+      // Try /auth/update-password endpoint first, fallback to /auth/change-password
+      let res = await fetch(`${API_URL}/api/v1/auth/update-password`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -182,6 +270,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           new_password: newPassword,
         }),
       });
+
+      if (res.status === 404) {
+        res = await fetch(`${API_URL}/api/v1/auth/change-password`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${activeToken}`,
+          },
+          body: JSON.stringify({
+            current_password: currentPassword,
+            new_password: newPassword,
+          }),
+        });
+      }
 
       const contentType = res.headers.get("content-type") || "";
       let data: any = {};
@@ -217,6 +319,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         isAuthenticated: Boolean(token && user && !isSessionExpired()),
         isLoading,
         login,
+        completePasskeyAuth,
+        getPendingAuth,
+        clearPendingAuth,
         logout,
         changePassword,
       }}

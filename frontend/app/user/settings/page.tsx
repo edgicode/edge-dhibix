@@ -51,7 +51,7 @@ export default function UserSettingsPage() {
             </div>
 
             <div style={{ display: "flex", flexDirection: "column" }}>
-              {/* Change Password */}
+              {/* Update Password */}
               <div
                 style={{
                   display: "flex",
@@ -66,15 +66,15 @@ export default function UserSettingsPage() {
                 <div style={{ minWidth: 220, flex: 1 }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                     <KeyRound size={16} style={{ color: "var(--accent)" }} />
-                    <div style={{ fontWeight: 600, fontSize: 14, color: "#fff" }}>Change password</div>
+                    <div style={{ fontWeight: 600, fontSize: 14, color: "#fff" }}>Update password</div>
                   </div>
                 </div>
                 <Link
-                  href="/user/settings/security/change-password"
+                  href="/user/settings/security/update-password"
                   className="btn secondary"
                   style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, padding: "8px 14px" }}
                 >
-                  Change Password
+                  Update Password
                 </Link>
               </div>
 

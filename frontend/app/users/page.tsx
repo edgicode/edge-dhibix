@@ -61,8 +61,8 @@ export default function UsersPage() {
             >
               <RefreshCw size={14} className={loading ? "spin" : ""} /> Refresh
             </button>
-            <Link className="btn" href="/auth/change-password">
-              <KeyRound size={14} style={{ marginRight: 6 }} /> Change my password
+            <Link className="btn" href="/auth/update-password">
+              <KeyRound size={14} style={{ marginRight: 6 }} /> Update password
             </Link>
           </div>
         </div>

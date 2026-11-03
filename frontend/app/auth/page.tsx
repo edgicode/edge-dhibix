@@ -10,7 +10,6 @@ function LoginForm() {
   const searchParams = useSearchParams();
   const next = searchParams.get("next") || "/dashboard";
   const reason = searchParams.get("reason");
-
   const { login } = useAuth();
 
   const [username, setUsername] = useState("");
@@ -37,8 +36,13 @@ function LoginForm() {
         return;
       }
 
+      if (res.requiresPasskey) {
+        router.push(`/auth/passkey?next=${encodeURIComponent(next)}`);
+        return;
+      }
+
       if (res.mustChangePassword) {
-        router.push(`/auth/change-password?next=${encodeURIComponent(next)}`);
+        router.push(`/auth/update-password?next=${encodeURIComponent(next)}`);
       } else {
         router.push(next);
       }
@@ -134,7 +138,15 @@ function LoginForm() {
 
 export default function AuthPage() {
   return (
-    <Suspense fallback={<div className="auth-container"><div className="auth-card" style={{ textAlign: "center" }}>Loading...</div></div>}>
+    <Suspense
+      fallback={
+        <div className="auth-container">
+          <div className="auth-card" style={{ textAlign: "center" }}>
+            Loading...
+          </div>
+        </div>
+      }
+    >
       <LoginForm />
     </Suspense>
   );

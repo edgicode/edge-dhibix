@@ -183,6 +183,7 @@ func (a *API) routes() http.Handler {
 			r.Use(timeout, a.requireAdmin)
 			r.Get("/auth/me", a.authMe)
 			r.Post("/auth/change-password", a.changePassword)
+			r.Post("/auth/update-password", a.changePassword)
 			r.Post("/auth/logout", a.logout)
 			r.Get("/users", a.listUsers)
 		})

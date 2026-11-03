@@ -6,6 +6,7 @@ export interface StoredPasskey {
   name: string;
   createdAt: string;
   algorithm: string;
+  username?: string;
 }
 
 const STORAGE_KEY = "server_admin_passkeys";
@@ -66,6 +67,25 @@ export function getStoredPasskeys(): StoredPasskey[] {
   }
 }
 
+export function hasPasskey(username?: string): boolean {
+  const keys = getStoredPasskeys();
+  if (keys.length === 0) return false;
+  if (!username) return true;
+  const userKeys = keys.filter(
+    (k) => !k.username || k.username.toLowerCase() === username.trim().toLowerCase()
+  );
+  return userKeys.length > 0;
+}
+
+export function getPasskeysForUser(username?: string): StoredPasskey[] {
+  const keys = getStoredPasskeys();
+  if (!username) return keys;
+  const matched = keys.filter(
+    (k) => k.username && k.username.toLowerCase() === username.trim().toLowerCase()
+  );
+  return matched.length > 0 ? matched : keys;
+}
+
 export function savePasskey(passkey: StoredPasskey): StoredPasskey[] {
   const current = getStoredPasskeys();
   const updated = [passkey, ...current.filter((p) => p.id !== passkey.id)];
@@ -93,7 +113,6 @@ export async function registerPasskey(options: {
   window.crypto.getRandomValues(challenge);
 
   const userId = new TextEncoder().encode(options.username || "admin");
-
   const hostname = window.location.hostname;
   const isLocalOrIp = hostname === "localhost" || /^(\d{1,3}\.){3}\d{1,3}$/.test(hostname);
 
@@ -133,6 +152,7 @@ export async function registerPasskey(options: {
     id: credential.id,
     rawId: bufferToBase64Url(credential.rawId),
     name: options.passkeyName.trim() || "Passkey",
+    username: options.username,
     createdAt: new Date().toISOString(),
     algorithm: "ES256 (ECDSA P-256)",
   };
@@ -152,14 +172,23 @@ export async function verifyPasskey(passkeyId?: string): Promise<boolean> {
   const hostname = window.location.hostname;
   const isLocalOrIp = hostname === "localhost" || /^(\d{1,3}\.){3}\d{1,3}$/.test(hostname);
 
-  const allowCredentials = passkeyId
-    ? [
-        {
-          id: base64UrlToBuffer(passkeyId),
-          type: "public-key" as const,
-        },
-      ]
-    : undefined;
+  let allowCredentials: PublicKeyCredentialDescriptor[] | undefined = undefined;
+  if (passkeyId) {
+    allowCredentials = [
+      {
+        id: base64UrlToBuffer(passkeyId),
+        type: "public-key" as const,
+      },
+    ];
+  } else {
+    const stored = getStoredPasskeys();
+    if (stored.length > 0) {
+      allowCredentials = stored.map((p) => ({
+        id: base64UrlToBuffer(p.rawId || p.id),
+        type: "public-key" as const,
+      }));
+    }
+  }
 
   const assertion = await navigator.credentials.get({
     publicKey: {

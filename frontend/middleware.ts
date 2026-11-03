@@ -25,7 +25,14 @@ export function middleware(request: NextRequest) {
   }
 
   // Public authentication paths
-  if (pathname === "/auth" || pathname === "/auth/change-password") {
+  if (
+    pathname === "/auth" ||
+    pathname === "/auth/passkey" ||
+    pathname === "/auth/update-password" ||
+    pathname === "/auth/change-password" ||
+    pathname === "/update-password" ||
+    pathname === "/change-password"
+  ) {
     return NextResponse.next();
   }
 
