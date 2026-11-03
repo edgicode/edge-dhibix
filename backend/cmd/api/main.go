@@ -86,6 +86,9 @@ type API struct {
 	// hub notifies SSE subscribers of new telemetry (lazily created).
 	hubOnce sync.Once
 	hub     *hub
+	// crossReplica enables pg_notify fan-out so every API replica's SSE
+	// subscribers get immediate telemetry updates.
+	crossReplica bool
 }
 
 func (a *API) thresholds() status.Thresholds {
@@ -150,6 +153,13 @@ func main() {
 	// together because maintenance takes a database advisory lock.
 	if !strings.EqualFold(os.Getenv("RUN_MAINTENANCE"), "false") {
 		go api.maintenanceLoop(context.Background())
+	}
+
+	// Cross-replica live updates via PostgreSQL LISTEN/NOTIFY. Disable with
+	// SSE_CROSS_REPLICA=false for single-instance deployments.
+	if !strings.EqualFold(os.Getenv("SSE_CROSS_REPLICA"), "false") {
+		api.crossReplica = true
+		go api.listenReplicas(context.Background(), dsn)
 	}
 
 	r := api.routes()

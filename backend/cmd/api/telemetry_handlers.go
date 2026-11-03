@@ -122,6 +122,7 @@ func (a *API) heartbeat(w http.ResponseWriter, r *http.Request) {
 	}
 	if inserted {
 		a.events().publish(serverID)
+		a.notifyReplicas(r.Context(), serverID)
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"status":       "accepted",

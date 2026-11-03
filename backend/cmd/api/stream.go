@@ -16,8 +16,8 @@ import (
 )
 
 // hub fans out "new telemetry for server X" notifications to SSE subscribers.
-// It is in-process: with several API replicas, subscribers still receive
-// updates through the periodic status tick (see streamMetrics).
+// Across API replicas, events arrive via PostgreSQL LISTEN/NOTIFY (replicas.go);
+// the periodic status tick in streamMetrics remains a fallback.
 type hub struct {
 	mu   sync.Mutex
 	subs map[string]map[chan struct{}]struct{}

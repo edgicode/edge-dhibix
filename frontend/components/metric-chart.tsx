@@ -35,8 +35,18 @@ function fmtTime(d: Date, long: boolean) {
 }
 
 /** Lightweight dependency-free SVG line/area chart with hover crosshair. */
-export function MetricChart({ title, times, series, format, max, baseline, longRange = false, loading, height = 200 }: Props) {
+export function MetricChart({ title, times, series: allSeries, format, max, baseline, longRange = false, loading, height = 200 }: Props) {
   const [hover, setHover] = useState<number | null>(null);
+  // Legend toggles; at least one series always stays visible.
+  const [hidden, setHidden] = useState<Set<string>>(() => new Set());
+  const series = useMemo(() => allSeries.filter((s) => !hidden.has(s.label)), [allSeries, hidden]);
+  const toggle = (label: string) =>
+    setHidden((prev) => {
+      const next = new Set(prev);
+      if (next.has(label)) next.delete(label);
+      else if (allSeries.length - next.size > 1) next.add(label);
+      return next;
+    });
   const svgRef = useRef<SVGSVGElement>(null);
   const H = height;
   const innerW = W - PAD.l - PAD.r;
@@ -49,6 +59,7 @@ export function MetricChart({ title, times, series, format, max, baseline, longR
     return m > 0 ? m * 1.1 : 1;
   }, [series, max, baseline]);
 
+  const anyData = allSeries.some((s) => s.values.some((v) => v !== null));
   const hasData = series.some((s) => s.values.some((v) => v !== null));
   const n = times.length;
   const x = (i: number) => PAD.l + (n <= 1 ? innerW / 2 : (i / (n - 1)) * innerW);
@@ -93,19 +104,31 @@ export function MetricChart({ title, times, series, format, max, baseline, longR
       <div className="chart-head">
         <h3 className="chart-title">{title}</h3>
         <div className="chart-legend">
-          {series.map((s) => (
-            <span key={s.label}>
-              <i style={{ background: s.color }} />
-              {s.label}
-            </span>
-          ))}
+          {allSeries.map((s) => {
+            const off = hidden.has(s.label);
+            return (
+              <button
+                type="button"
+                key={s.label}
+                onClick={() => toggle(s.label)}
+                aria-pressed={!off}
+                title={off ? `Show ${s.label}` : `Hide ${s.label}`}
+                style={{ background: "none", border: 0, padding: 0, font: "inherit", color: "inherit", cursor: "pointer", opacity: off ? 0.4 : 1, textDecoration: off ? "line-through" : undefined }}
+              >
+                <i style={{ background: s.color }} />
+                {s.label}
+              </button>
+            );
+          })}
         </div>
       </div>
       {loading ? (
         <div className="chart-skeleton" style={{ height: H }} />
       ) : !hasData ? (
         <div className="chart-empty muted" style={{ height: H }}>
-          No data for this time range
+          {anyData
+            ? "The visible series have no data in this range. Turn other series back on in the legend."
+            : "No telemetry retained for this time range yet. Data appears once the agent reports; long ranges show 5-minute rollups."}
         </div>
       ) : (
         <div className="chart-wrap">
