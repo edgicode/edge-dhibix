@@ -29,12 +29,12 @@ import (
 )
 
 const (
-	fileMaxUpload        = 256 << 20
-	uploadStagingPrefix  = ".edgicode-upload-"
-	uploadStaleAfter     = 24 * time.Hour
-	archiveMaxBytes      = 1 << 30 // uncompressed bytes read or written
-	archiveMaxEntries    = 50000
-	dirSizeMaxNodes      = 1_000_000
+	fileMaxUpload       = 256 << 20
+	uploadStagingPrefix = ".edgicode-upload-"
+	uploadStaleAfter    = 24 * time.Hour
+	archiveMaxBytes     = 1 << 30 // uncompressed bytes read or written
+	archiveMaxEntries   = 50000
+	dirSizeMaxNodes     = 1_000_000
 )
 
 type fpUpload struct {
@@ -362,7 +362,7 @@ func (a *zipArchive) addFile(name string, fi fs.FileInfo, r io.Reader) error {
 	return err
 }
 func (a *zipArchive) addSymlink(string, string, fs.FileInfo) error { return errSkip }
-func (a *zipArchive) Close() error                                  { return a.zw.Close() }
+func (a *zipArchive) Close() error                                 { return a.zw.Close() }
 
 var errSkip = errors.New("skipped")
 

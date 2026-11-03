@@ -305,6 +305,13 @@ func (a *API) retryOperation(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 409, "only failed, cancelled or timed out operations can be retried")
 		return
 	}
+	var probe map[string]json.RawMessage
+	if json.Unmarshal(prev.Params, &probe) == nil {
+		if _, scrubbed := probe[operations.ScrubbedContentKey]; scrubbed {
+			writeError(w, 409, "the file content of this operation is no longer stored; upload or save the file again")
+			return
+		}
+	}
 	in := createOperationInput{Type: prev.Type, Params: prev.Params, TimeoutSeconds: prev.TimeoutSeconds, Confirm: body.Confirm}
 	a.enqueue(w, r, id, in, prev.ID, prev.Attempt+1)
 }

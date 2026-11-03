@@ -271,8 +271,8 @@ func friendlyFSError(err error) error {
 // Users and groups (read from the host's /etc files; never executes binaries)
 
 type idNames struct {
-	once                   sync.Once
-	users, groups          map[uint32]string
+	once                    sync.Once
+	users, groups           map[uint32]string
 	userByName, groupByName map[string]uint32
 }
 

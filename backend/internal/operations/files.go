@@ -156,7 +156,7 @@ func init() {
 			DefaultTimeout: 30 * time.Second, MaxTimeout: 2 * time.Minute, validate: validateFilePath},
 		{Type: "file.read", ReadOnly: true, Title: "Read file", Description: "Reads up to 64 KiB of a regular file (text or base64).",
 			DefaultTimeout: 30 * time.Second, MaxTimeout: 2 * time.Minute, validate: validateFileRead},
-		{Type: "file.write", Title: "Write file", Description: "Atomically writes a file (up to 8 KiB), optionally only if unchanged since it was read.",
+		{Type: "file.write", Title: "Write file", Description: "Atomically writes a file (up to 64 KiB), optionally only if unchanged since it was read.",
 			DefaultTimeout: 30 * time.Second, MaxTimeout: 2 * time.Minute, validate: validateFileWrite},
 		{Type: "file.mkdir", Title: "Create directory", Description: "Creates a directory.",
 			DefaultTimeout: 30 * time.Second, MaxTimeout: 2 * time.Minute, validate: validateFileMkdir},
@@ -508,3 +508,54 @@ func validateFileCopy(p json.RawMessage) (json.RawMessage, error) {
 	}
 	return marshal(in)
 }
+
+// FileAuditFields extracts the paths a file operation touched, for the audit
+// log. File content is never included.
+func FileAuditFields(typ string, params json.RawMessage) map[string]any {
+	if !strings.HasPrefix(typ, "file.") || len(params) == 0 {
+		return nil
+	}
+	var in struct {
+		Path    string   `json:"path"`
+		From    string   `json:"from"`
+		To      string   `json:"to"`
+		Dest    string   `json:"dest"`
+		Sources []string `json:"sources"`
+		Mode    string   `json:"mode"`
+		Owner   string   `json:"owner"`
+		Group   string   `json:"group"`
+		Final   *bool    `json:"final"`
+	}
+	if json.Unmarshal(params, &in) != nil {
+		return nil
+	}
+	out := map[string]any{}
+	add := func(k, v string) {
+		if v != "" {
+			out[k] = v
+		}
+	}
+	add("path", in.Path)
+	add("from", in.From)
+	add("to", in.To)
+	add("dest", in.Dest)
+	add("mode", in.Mode)
+	add("owner", in.Owner)
+	add("group", in.Group)
+	if n := len(in.Sources); n > 0 {
+		if n > 20 {
+			out["sources"] = in.Sources[:20]
+			out["sources_total"] = n
+		} else {
+			out["sources"] = in.Sources
+		}
+	}
+	if in.Final != nil {
+		out["final_chunk"] = *in.Final
+	}
+	return out
+}
+
+// ScrubbedContentKey marks params whose file content was removed once the
+// operation finished; such operations cannot be retried.
+const ScrubbedContentKey = "content_scrubbed"

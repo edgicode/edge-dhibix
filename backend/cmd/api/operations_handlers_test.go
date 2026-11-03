@@ -60,3 +60,21 @@ func TestUnavailableReason(t *testing.T) {
 		}
 	}
 }
+
+func TestRoleMayRun(t *testing.T) {
+	ro := operations.Definition{Type: "file.list", ReadOnly: true}
+	rw := operations.Definition{Type: "file.delete"}
+	cases := []struct {
+		role string
+		def  operations.Definition
+		want bool
+	}{
+		{"admin", rw, true}, {"operator", rw, true}, {"viewer", rw, false},
+		{"viewer", ro, true}, {"", rw, false}, {"unknown", rw, false},
+	}
+	for _, c := range cases {
+		if got := roleMayRun(c.role, c.def); got != c.want {
+			t.Errorf("roleMayRun(%q, %s) = %v, want %v", c.role, c.def.Type, got, c.want)
+		}
+	}
+}

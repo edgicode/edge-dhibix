@@ -123,3 +123,56 @@ func TestParseFileModeNormalises(t *testing.T) {
 		t.Fatalf("got %o %v", v, err)
 	}
 }
+
+func TestFileUploadArchiveExtractValidation(t *testing.T) {
+	chunk := base64.StdEncoding.EncodeToString([]byte("abc"))
+	sum := "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+	ok := []struct{ typ, p string }{
+		{"file.upload", `{"path":"/srv/a","upload_id":"abcd-1234","offset":0,"content_base64":"` + chunk + `"}`},
+		{"file.upload", `{"path":"/srv/a","upload_id":"abcd-1234","offset":3,"content_base64":"` + chunk + `","final":true,"total_size":6,"sha256":"` + sum + `"}`},
+		{"file.dirsize", `{"path":"/srv"}`},
+		{"file.archive", `{"sources":["/srv/a","/srv/b"],"dest":"/srv/out.zip","format":"zip"}`},
+		{"file.extract", `{"path":"/srv/out.tar.gz","dest":"/srv/x"}`},
+		{"file.list", `{"path":"/srv","offset":250}`},
+	}
+	for _, c := range ok {
+		if err := validate(t, c.typ, c.p); err != nil {
+			t.Errorf("%s %s rejected: %v", c.typ, c.p, err)
+		}
+	}
+	bad := []struct{ typ, p string }{
+		{"file.upload", `{"path":"/srv/a","upload_id":"x","offset":0,"content_base64":"` + chunk + `"}`},
+		{"file.upload", `{"path":"/srv/a","upload_id":"abcd-1234","offset":-1,"content_base64":"` + chunk + `"}`},
+		{"file.upload", `{"path":"/srv/a","upload_id":"abcd-1234","offset":0,"content_base64":"` + chunk + `","final":true,"total_size":99}`},
+		{"file.upload", `{"path":"/srv/a","upload_id":"abcd-1234","offset":0,"content_base64":"` + chunk + `","overwrite":true}`},
+		{"file.upload", `{"path":"/srv/a","upload_id":"abcd-1234","offset":268435455,"content_base64":"` + chunk + `"}`},
+		{"file.upload", `{"path":"/","upload_id":"abcd-1234","offset":0,"content_base64":""}`},
+		{"file.archive", `{"sources":[],"dest":"/srv/o.zip","format":"zip"}`},
+		{"file.archive", `{"sources":["/srv/a"],"dest":"/srv/o.rar","format":"rar"}`},
+		{"file.archive", `{"sources":["/srv/a"],"dest":"/srv/a/o.zip","format":"zip"}`},
+		{"file.archive", `{"sources":["/srv/a","/srv/a"],"dest":"/srv/o.zip","format":"zip"}`},
+		{"file.extract", `{"path":"/srv/o.zip","dest":"/"}`},
+		{"file.extract", `{"path":"/srv/../o.zip","dest":"/srv/x"}`},
+		{"file.list", `{"path":"/srv","offset":-5}`},
+	}
+	for _, c := range bad {
+		if err := validate(t, c.typ, c.p); err == nil {
+			t.Errorf("%s %s accepted", c.typ, c.p)
+		}
+	}
+}
+
+func TestFileAuditFieldsNeverIncludeContent(t *testing.T) {
+	f := FileAuditFields("file.upload", json.RawMessage(`{"path":"/srv/a","content_base64":"c2VjcmV0","final":true}`))
+	if f["path"] != "/srv/a" || f["final_chunk"] != true {
+		t.Fatalf("fields = %v", f)
+	}
+	for k := range f {
+		if strings.Contains(k, "content") {
+			t.Fatalf("content leaked into audit: %v", f)
+		}
+	}
+	if FileAuditFields("system.info", json.RawMessage(`{"path":"/x"}`)) != nil {
+		t.Fatal("non-file type produced fields")
+	}
+}
