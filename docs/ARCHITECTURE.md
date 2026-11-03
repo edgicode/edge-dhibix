@@ -38,3 +38,17 @@ API expiry loop (15 s) --> timed_out
   require explicit confirmation.
 - Idempotency keys, per-server in-flight limits (32) and bounded report sizes.
 - Every state change writes an operation event and an audit record.
+
+## SSH broker and terminal (Phase 3)
+
+```text
+Browser --POST /terminal/tickets--> API (single-use ticket, hash stored)
+Browser --WS /terminal/ws?ticket--> API --SSH (pinned host key, PTY)--> Server
+```
+
+- Credentials are sealed with AES-256-GCM bound to the server ID; plaintext is
+  never stored or returned.
+- Host keys are pinned by an administrator after an out-of-band check.
+- Session limits, idle and maximum duration, input rate limits and output caps
+  are enforced in the API; session metadata is stored in `terminal_sessions`.
+- The SSH path works when the agent is disconnected (break-glass access).

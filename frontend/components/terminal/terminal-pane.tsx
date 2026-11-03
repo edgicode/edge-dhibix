@@ -134,7 +134,6 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, Props>(function Termi
       const [{ Terminal }, { FitAddon }, { WebLinksAddon }] = await Promise.all([
         import("@xterm/xterm"), import("@xterm/addon-fit"), import("@xterm/addon-web-links"),
       ]);
-      await import("@xterm/xterm/css/xterm.css");
       if (disposed || !hostRef.current) return;
       const t = new Terminal({
         cursorBlink: true, fontSize, scrollback: 5000, convertEol: false,
