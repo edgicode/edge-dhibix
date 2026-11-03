@@ -1,0 +1,261 @@
+package operations
+
+// Phase 2: file manager operations.
+//
+// Every file operation addresses a single absolute path. The API rejects
+// malformed paths here; the agent additionally confines every path to its
+// configured FILE_ROOTS (after resolving symlinks) and refuses sensitive
+// files, so a compromised dashboard cannot read /etc/shadow or SSH keys.
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// File operation limits. Content travels inside operation params/results,
+// so it is bounded by MaxParams (writes) and MaxResult (reads).
+const (
+	MaxPathLen      = 4096
+	MaxNameLen      = 255
+	MaxFileWrite    = 8 << 10  // decoded bytes per file.write
+	MaxFileRead     = 64 << 10 // bytes per file.read
+	MaxListEntries  = 2000
+	DefaultReadSize = 64 << 10
+)
+
+// FilePathParams addresses one path.
+type FilePathParams struct {
+	Path string `json:"path"`
+}
+
+// FileListParams lists a directory.
+type FileListParams struct {
+	Path       string `json:"path"`
+	ShowHidden bool   `json:"show_hidden,omitempty"`
+}
+
+// FileReadParams reads part of a file.
+type FileReadParams struct {
+	Path   string `json:"path"`
+	Offset int64  `json:"offset,omitempty"`
+	Length int64  `json:"length,omitempty"`
+}
+
+// FileWriteParams writes a whole file atomically.
+type FileWriteParams struct {
+	Path string `json:"path"`
+	// ContentBase64 is the full new file content.
+	ContentBase64 string `json:"content_base64"`
+	// IfMatchSHA256 rejects the write when the current content differs
+	// (optimistic concurrency for the editor). Empty means no check.
+	IfMatchSHA256 string `json:"if_match_sha256,omitempty"`
+	// CreateOnly fails if the file already exists.
+	CreateOnly bool `json:"create_only,omitempty"`
+}
+
+// FileMkdirParams creates a directory.
+type FileMkdirParams struct {
+	Path    string `json:"path"`
+	Parents bool   `json:"parents,omitempty"`
+}
+
+// FileRenameParams renames or moves a path within the allowed roots.
+type FileRenameParams struct {
+	From      string `json:"from"`
+	To        string `json:"to"`
+	Overwrite bool   `json:"overwrite,omitempty"`
+}
+
+// FileDeleteParams deletes a file or directory.
+type FileDeleteParams struct {
+	Path      string `json:"path"`
+	Recursive bool   `json:"recursive,omitempty"`
+}
+
+func init() {
+	for _, d := range []Definition{
+		{Type: "file.list", Title: "List directory", Description: "Lists entries of a directory inside the agent's allowed file roots.",
+			DefaultTimeout: 30 * time.Second, MaxTimeout: 2 * time.Minute, validate: validateFileList},
+		{Type: "file.stat", Title: "Stat path", Description: "Returns type, size, mode, owner and modification time of a path.",
+			DefaultTimeout: 30 * time.Second, MaxTimeout: 2 * time.Minute, validate: validateFilePath},
+		{Type: "file.read", Title: "Read file", Description: "Reads up to 64 KiB of a regular file (text or base64).",
+			DefaultTimeout: 30 * time.Second, MaxTimeout: 2 * time.Minute, validate: validateFileRead},
+		{Type: "file.write", Title: "Write file", Description: "Atomically writes a file (up to 8 KiB), optionally only if unchanged since it was read.",
+			DefaultTimeout: 30 * time.Second, MaxTimeout: 2 * time.Minute, validate: validateFileWrite},
+		{Type: "file.mkdir", Title: "Create directory", Description: "Creates a directory.",
+			DefaultTimeout: 30 * time.Second, MaxTimeout: 2 * time.Minute, validate: validateFileMkdir},
+		{Type: "file.rename", Title: "Rename or move", Description: "Renames or moves a path within the allowed file roots.",
+			DefaultTimeout: 30 * time.Second, MaxTimeout: 2 * time.Minute, validate: validateFileRename},
+		{Type: "file.delete", Title: "Delete path", Description: "Deletes a file, or a directory when recursive is set.",
+			DefaultTimeout: 60 * time.Second, MaxTimeout: 5 * time.Minute, Destructive: true, validate: validateFileDelete},
+	} {
+		registry[d.Type] = d
+	}
+}
+
+// CleanFilePath validates and normalises an absolute path.
+func CleanFilePath(p string) (string, error) {
+	if p == "" {
+		return "", errors.New("path is required")
+	}
+	if len(p) > MaxPathLen {
+		return "", fmt.Errorf("path exceeds %d bytes", MaxPathLen)
+	}
+	if !utf8.ValidString(p) || strings.ContainsRune(p, 0) {
+		return "", errors.New("path must be valid UTF-8 without NUL bytes")
+	}
+	for _, r := range p {
+		if r < 0x20 || r == 0x7f {
+			return "", errors.New("path must not contain control characters")
+		}
+	}
+	if !strings.HasPrefix(p, "/") {
+		return "", errors.New("path must be absolute")
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if seg == ".." {
+			return "", errors.New("path must not contain '..'")
+		}
+		if len(seg) > MaxNameLen {
+			return "", fmt.Errorf("path component exceeds %d bytes", MaxNameLen)
+		}
+	}
+	return path.Clean(p), nil
+}
+
+func cleanMutable(p string) (string, error) {
+	c, err := CleanFilePath(p)
+	if err == nil && c == "/" {
+		err = errors.New("the filesystem root cannot be modified")
+	}
+	return c, err
+}
+
+func marshal(v any) (json.RawMessage, error) {
+	b, err := json.Marshal(v)
+	return b, err
+}
+
+func validateFilePath(p json.RawMessage) (json.RawMessage, error) {
+	var in FilePathParams
+	if err := decodeStrict(p, &in); err != nil {
+		return nil, err
+	}
+	var err error
+	if in.Path, err = CleanFilePath(in.Path); err != nil {
+		return nil, err
+	}
+	return marshal(in)
+}
+
+func validateFileList(p json.RawMessage) (json.RawMessage, error) {
+	var in FileListParams
+	if err := decodeStrict(p, &in); err != nil {
+		return nil, err
+	}
+	var err error
+	if in.Path, err = CleanFilePath(in.Path); err != nil {
+		return nil, err
+	}
+	return marshal(in)
+}
+
+func validateFileRead(p json.RawMessage) (json.RawMessage, error) {
+	var in FileReadParams
+	if err := decodeStrict(p, &in); err != nil {
+		return nil, err
+	}
+	var err error
+	if in.Path, err = CleanFilePath(in.Path); err != nil {
+		return nil, err
+	}
+	if in.Offset < 0 {
+		return nil, errors.New("offset must not be negative")
+	}
+	if in.Length == 0 {
+		in.Length = DefaultReadSize
+	}
+	if in.Length < 0 || in.Length > MaxFileRead {
+		return nil, fmt.Errorf("length must be between 1 and %d", MaxFileRead)
+	}
+	return marshal(in)
+}
+
+func validateFileWrite(p json.RawMessage) (json.RawMessage, error) {
+	var in FileWriteParams
+	if err := decodeStrict(p, &in); err != nil {
+		return nil, err
+	}
+	var err error
+	if in.Path, err = cleanMutable(in.Path); err != nil {
+		return nil, err
+	}
+	data, err := base64.StdEncoding.DecodeString(in.ContentBase64)
+	if err != nil {
+		return nil, errors.New("content_base64 is not valid base64")
+	}
+	if len(data) > MaxFileWrite {
+		return nil, fmt.Errorf("content exceeds %d bytes", MaxFileWrite)
+	}
+	if in.IfMatchSHA256 != "" {
+		in.IfMatchSHA256 = strings.ToLower(in.IfMatchSHA256)
+		if len(in.IfMatchSHA256) != 64 || strings.Trim(in.IfMatchSHA256, "0123456789abcdef") != "" {
+			return nil, errors.New("if_match_sha256 must be a hex SHA-256 digest")
+		}
+		if in.CreateOnly {
+			return nil, errors.New("if_match_sha256 and create_only are mutually exclusive")
+		}
+	}
+	return marshal(in)
+}
+
+func validateFileMkdir(p json.RawMessage) (json.RawMessage, error) {
+	var in FileMkdirParams
+	if err := decodeStrict(p, &in); err != nil {
+		return nil, err
+	}
+	var err error
+	if in.Path, err = cleanMutable(in.Path); err != nil {
+		return nil, err
+	}
+	return marshal(in)
+}
+
+func validateFileRename(p json.RawMessage) (json.RawMessage, error) {
+	var in FileRenameParams
+	if err := decodeStrict(p, &in); err != nil {
+		return nil, err
+	}
+	var err error
+	if in.From, err = cleanMutable(in.From); err != nil {
+		return nil, fmt.Errorf("from: %v", err)
+	}
+	if in.To, err = cleanMutable(in.To); err != nil {
+		return nil, fmt.Errorf("to: %v", err)
+	}
+	if in.From == in.To {
+		return nil, errors.New("from and to are the same path")
+	}
+	if strings.HasPrefix(in.To, in.From+"/") {
+		return nil, errors.New("cannot move a directory into itself")
+	}
+	return marshal(in)
+}
+
+func validateFileDelete(p json.RawMessage) (json.RawMessage, error) {
+	var in FileDeleteParams
+	if err := decodeStrict(p, &in); err != nil {
+		return nil, err
+	}
+	var err error
+	if in.Path, err = cleanMutable(in.Path); err != nil {
+		return nil, err
+	}
+	return marshal(in)
+}
