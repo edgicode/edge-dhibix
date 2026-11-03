@@ -154,3 +154,146 @@ export function operationTone(status:string):"ok"|"warn"|"bad"|"idle" {
   }
 }
 export const isActiveOperation = (s:string) => s === "queued" || s === "dispatched" || s === "running";
+
+// ---------------------------------------------------------------------------
+// File manager (Phase 2). Every file action is an operation executed by the
+// agent; these helpers enqueue it, poll until it finishes and return its result.
+
+export type FileEntry = {
+  name:string; path:string; type:"file"|"dir"|"symlink"|"other"|string; size:number; mode:string; permissions:string;
+  uid:number; gid:number; owner?:string; group?:string; mod_time:string; symlink_target?:string; target_is_dir?:boolean;
+};
+export type FileListResult = { path:string; parent:string; entries:FileEntry[]; truncated:boolean; hidden_count:number; self:FileEntry; roots:string[]; offset?:number; total?:number; page_size?:number };
+export type FileDirSizeResult = { path:string; size:number; files:number; dirs:number; other:number; skipped:number; truncated:boolean };
+export type FileArchiveResult = { path:string; format:string; files:number; input_bytes:number; size:number; skipped:number };
+export type FileExtractResult = { path:string; dest:string; format:string; files:number; dirs:number; bytes:number; skipped:number };
+export type ArchiveFormat = "zip" | "tar" | "tar.gz";
+export type FileStatResult = { entry:FileEntry; sha256?:string };
+export type FileReadResult = { path:string; size:number; offset:number; length:number; eof:boolean; mode:string; mod_time:string; sha256?:string; encoding:"utf-8"|"base64"; content:string };
+
+/** Limits enforced by the API and agent; mirrored here for early feedback. */
+export const FILE_MAX_WRITE = 64 << 10;
+/** Raw bytes per file.upload chunk (base64 must fit in the 96 KiB params limit). */
+export const FILE_UPLOAD_CHUNK = 60 << 10;
+export const FILE_MAX_UPLOAD = 256 << 20;
+export const FILE_LIST_PAGE = 250;
+export const FILE_MAX_READ = 64 << 10;
+
+const TERMINAL = new Set(["succeeded", "failed", "cancelled", "timed_out"]);
+
+export class OperationFailedError extends Error {
+  constructor(message:string, public operation:Operation) { super(message); this.name = "OperationFailedError"; }
+}
+
+/** Enqueues an operation and waits for it to reach a terminal status. */
+export async function executeOperation<T = unknown>(
+  serverId:string, type:string, params:unknown,
+  opts:{ confirm?:boolean; timeoutMs?:number; intervalMs?:number; signal?:AbortSignal } = {},
+):Promise<T> {
+  const key = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
+  let op = await createOperation(serverId, { type, params, confirm: opts.confirm }, key);
+  const deadline = Date.now() + (opts.timeoutMs ?? 120_000);
+  let wait = opts.intervalMs ?? 400;
+  while (!TERMINAL.has(op.status)) {
+    if (opts.signal?.aborted) throw new Error("Cancelled");
+    if (Date.now() > deadline) throw new OperationFailedError("Timed out waiting for the agent", op);
+    await new Promise((r) => setTimeout(r, wait));
+    wait = Math.min(wait * 1.5, 2000);
+    op = (await fetchOperation(serverId, op.id)).operation;
+  }
+  if (op.status !== "succeeded") {
+    const msg = op.error || op.message || (op.status === "timed_out" ? "The operation timed out" : `Operation ${op.status}`);
+    throw new OperationFailedError(msg, op);
+  }
+  return op.result as T;
+}
+
+export const fileList = (serverId:string, path:string, showHidden = false, offset = 0) =>
+  executeOperation<FileListResult>(serverId, "file.list", { path, show_hidden: showHidden, offset: offset || undefined });
+export const fileDirSize = (serverId:string, path:string) =>
+  executeOperation<FileDirSizeResult>(serverId, "file.dirsize", { path }, { timeoutMs: 10 * 60_000 });
+export const fileArchive = (serverId:string, sources:string[], dest:string, format:ArchiveFormat, overwrite = false) =>
+  executeOperation<FileArchiveResult>(serverId, "file.archive", { sources, dest, format, overwrite: overwrite || undefined }, { timeoutMs: 30 * 60_000 });
+export const fileExtract = (serverId:string, path:string, dest:string, overwrite = false) =>
+  executeOperation<FileExtractResult>(serverId, "file.extract", { path, dest, overwrite: overwrite || undefined }, { timeoutMs: 30 * 60_000 });
+
+export function newUploadId():string {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+/**
+ * Uploads a file in FILE_UPLOAD_CHUNK pieces through file.upload. The agent
+ * stages the chunks and atomically installs the file after verifying the
+ * total size and SHA-256 on the final chunk.
+ */
+export async function fileUpload(
+  serverId:string, path:string, file:Blob,
+  opts:{ overwrite?:boolean; signal?:AbortSignal; onProgress?:(sent:number, total:number) => void } = {},
+):Promise<{ path:string; size:number; sha256:string }> {
+  if (file.size > FILE_MAX_UPLOAD) throw new Error(`Uploads are limited to ${formatBytes(FILE_MAX_UPLOAD)}`);
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const sha256 = await sha256Hex(bytes);
+  const uploadId = newUploadId();
+  let offset = 0;
+  opts.onProgress?.(0, bytes.length);
+  do {
+    if (opts.signal?.aborted) throw new Error("Upload cancelled");
+    const chunk = bytes.subarray(offset, offset + FILE_UPLOAD_CHUNK);
+    const final = offset + chunk.length >= bytes.length;
+    await executeOperation(serverId, "file.upload", {
+      path, upload_id: uploadId, offset, content_base64: bytesToBase64(chunk), final: final || undefined,
+      total_size: final ? bytes.length : undefined, sha256: final ? sha256 : undefined, overwrite: final && opts.overwrite ? true : undefined,
+    }, { signal: opts.signal, intervalMs: 150 });
+    offset += chunk.length;
+    opts.onProgress?.(offset, bytes.length);
+  } while (offset < bytes.length);
+  return { path, size: bytes.length, sha256 };
+}
+export const fileStat = (serverId:string, path:string) => executeOperation<FileStatResult>(serverId, "file.stat", { path });
+export const fileRead = (serverId:string, path:string, offset = 0, length = FILE_MAX_READ) =>
+  executeOperation<FileReadResult>(serverId, "file.read", { path, offset, length });
+export const fileWrite = (serverId:string, path:string, contentBase64:string, opts:{ ifMatchSha256?:string; createOnly?:boolean } = {}) =>
+  executeOperation(serverId, "file.write", { path, content_base64: contentBase64, if_match_sha256: opts.ifMatchSha256 || undefined, create_only: opts.createOnly || undefined });
+export const fileMkdir = (serverId:string, path:string, parents = false) => executeOperation(serverId, "file.mkdir", { path, parents });
+export const fileRename = (serverId:string, from:string, to:string, overwrite = false) => executeOperation(serverId, "file.rename", { from, to, overwrite });
+export const fileCopy = (serverId:string, from:string, to:string, overwrite = false) => executeOperation(serverId, "file.copy", { from, to, overwrite });
+export const fileDelete = (serverId:string, path:string, recursive = false) => executeOperation(serverId, "file.delete", { path, recursive }, { confirm: true });
+export const fileChmod = (serverId:string, path:string, mode:string, recursive = false) => executeOperation(serverId, "file.chmod", { path, mode, recursive });
+export const fileChown = (serverId:string, path:string, owner:string, group:string, recursive = false) =>
+  executeOperation(serverId, "file.chown", { path, owner: owner || undefined, group: group || undefined, recursive });
+
+/** UTF-8 string → base64 (browser-safe). */
+export function utf8ToBase64(s:string):string {
+  const bytes = new TextEncoder().encode(s);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+export function bytesToBase64(bytes:Uint8Array):string {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+export function base64ToBytes(b64:string):Uint8Array {
+  const bin = atob(b64); const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+export async function sha256Hex(bytes:Uint8Array):Promise<string> {
+  const d = await crypto.subtle.digest("SHA-256", bytes as BufferSource);
+  return Array.from(new Uint8Array(d)).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+/** Joins a directory and a single entry name into an absolute path. */
+export function joinPath(dir:string, name:string):string {
+  return dir === "/" ? `/${name}` : `${dir.replace(/\/+$/, "")}/${name}`;
+}
+/** Valid single path component (no slashes, not . or .., no control chars). */
+export function validName(n:string):string|null {
+  if (!n.trim()) return "Name is required";
+  if (n === "." || n === "..") return "Invalid name";
+  if (n.includes("/")) return "Name must not contain '/'";
+  if (/[\x00-\x1f\x7f]/.test(n)) return "Name must not contain control characters";
+  if (new TextEncoder().encode(n).length > 255) return "Name is too long";
+  return null;
+}

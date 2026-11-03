@@ -34,7 +34,7 @@ const (
 	MaxError         = 4 << 10   // error details
 	MaxOutputSummary = 64 << 10  // human-readable output summary
 	MaxResult        = 128 << 10 // structured JSON result
-	MaxParams        = 16 << 10  // operation parameters
+	MaxParams        = 96 << 10  // operation parameters (fits a 64 KiB base64 file chunk)
 	MaxReportBody    = 256 << 10 // whole report request body
 	MaxPollBody      = 64 << 10  // whole poll request body
 )
@@ -130,6 +130,9 @@ type Definition struct {
 	// Privileged operations need the agent's privileged helper capability.
 	// Unprivileged telemetry and privileged actions stay separated.
 	Privileged bool `json:"privileged"`
+	// ReadOnly operations never change the server; viewer accounts may run
+	// only these.
+	ReadOnly bool `json:"read_only"`
 	// validate normalises params; nil means "no parameters accepted".
 	validate func(json.RawMessage) (json.RawMessage, error)
 }
@@ -143,6 +146,7 @@ type DefinitionJSON struct {
 	MaxTimeoutSeconds     int    `json:"max_timeout_seconds"`
 	Destructive           bool   `json:"destructive"`
 	Privileged            bool   `json:"privileged"`
+	ReadOnly              bool   `json:"read_only"`
 }
 
 // JSON renders the definition for API responses.
@@ -151,7 +155,7 @@ func (d Definition) JSON() DefinitionJSON {
 		Type: d.Type, Title: d.Title, Description: d.Description,
 		DefaultTimeoutSeconds: int(d.DefaultTimeout / time.Second),
 		MaxTimeoutSeconds:     int(d.MaxTimeout / time.Second),
-		Destructive:           d.Destructive, Privileged: d.Privileged,
+		Destructive:           d.Destructive, Privileged: d.Privileged, ReadOnly: d.ReadOnly,
 	}
 }
 
@@ -170,6 +174,7 @@ var registry = map[string]Definition{
 		Description:    "Round-trip check through the operations channel. Returns agent version, clock and uptime.",
 		DefaultTimeout: 30 * time.Second,
 		MaxTimeout:     2 * time.Minute,
+		ReadOnly:       true,
 		validate:       validatePing,
 	},
 	"system.inventory": {

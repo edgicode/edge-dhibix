@@ -533,7 +533,7 @@ func (s *Store) ReportOperation(ctx context.Context, serverID, id string, r oper
 			errText = ""
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE operation_jobs SET status=$2, progress=$3, message=$4, started_at=COALESCE(started_at,$5),
- completed_at=$5, updated_at=$5, output_summary=$6, result=$7, error=$8 WHERE id=$1`,
+ completed_at=$5, updated_at=$5, output_summary=$6, result=$7, error=$8, params=`+scrubParamsSQL+` WHERE id=$1`,
 			id, string(r.Status), progress, message, now, r.Output, result, errText)
 	} else {
 		_, err = tx.ExecContext(ctx, `UPDATE operation_jobs SET status=$2, progress=$3, message=$4, started_at=COALESCE(started_at,$5), updated_at=$5 WHERE id=$1`,
@@ -562,6 +562,9 @@ func (s *Store) ReportOperation(ctx context.Context, serverID, id string, r oper
 	}
 	if r.Status.Terminal() {
 		meta := map[string]any{"operation_id": id, "type": op.Type}
+		for k, v := range operations.FileAuditFields(op.Type, op.Params) {
+			meta[k] = v
+		}
 		if r.Error != "" {
 			meta["error"] = trunc(r.Error, 512)
 		}
@@ -579,6 +582,12 @@ func (s *Store) ReportOperation(ctx context.Context, serverID, id string, r oper
 	return op, cancelReq, tx.Commit()
 }
 
+// scrubParamsSQL drops uploaded/written file content from params once an
+// operation is terminal: the agent no longer needs it, and keeping up to
+// 64 KiB per chunk would bloat the table and retain file contents forever.
+const scrubParamsSQL = `(CASE WHEN params ? 'content_base64' THEN (params - 'content_base64') ||
+ jsonb_build_object('` + operations.ScrubbedContentKey + `', true, 'content_base64_length', length(params->>'content_base64')) ELSE params END)`
+
 func trunc(s string, n int) string {
 	if len(s) <= n {
 		return s
@@ -591,7 +600,7 @@ func trunc(s string, n int) string {
 // It is safe to run concurrently from several processes.
 func (s *Store) ExpireOperations(ctx context.Context, now time.Time) (int64, error) {
 	res, err := s.DB.ExecContext(ctx, `WITH expired AS (
-  UPDATE operation_jobs SET status='timed_out', completed_at=$1, updated_at=$1,
+  UPDATE operation_jobs SET status='timed_out', completed_at=$1, updated_at=$1, params=`+scrubParamsSQL+`,
     error = CASE WHEN status='queued' THEN 'the agent did not pick up the operation before the queue deadline'
                  ELSE 'no final result from the agent before the execution deadline' END
   WHERE status IN ('queued','pending','running') AND deadline_at < $1
