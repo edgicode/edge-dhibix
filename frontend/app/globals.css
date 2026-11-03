@@ -823,3 +823,20 @@ html,body { max-width:100%; overflow-x:hidden; }
   .row-action { justify-content:flex-end; }
 }
 @media (pointer:coarse) { .term-quickkeys { display:flex; } }
+
+/* Phase 4 admin workspaces */
+.admin-tabs { margin-bottom:14px; }
+.admin-tabs button { min-height:40px; padding:8px 14px; border-radius:8px; border:1px solid var(--line); background:#1b2a40; color:var(--muted); cursor:pointer; font-size:13px; }
+.admin-tabs button.active { background:#2864bd; border-color:#2864bd; color:#fff; }
+.admin-toolbar { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:12px; }
+.admin-toolbar .input { width:auto; flex:1 1 200px; min-height:44px; }
+.admin-toolbar select.input { flex:0 0 auto; }
+.admin-log { margin:0; max-height:60dvh; overflow:auto; padding:12px; background:#070d18; border:1px solid var(--line); border-radius:8px; font-size:12px; line-height:1.45; white-space:pre-wrap; overflow-wrap:anywhere; }
+.admin-sort { background:none; border:0; color:inherit; font:inherit; cursor:pointer; padding:0; }
+.admin-actions { display:flex; gap:4px; flex-wrap:wrap; }
+.admin-actions .btn { padding:6px 10px; font-size:12px; }
+.admin-row-click { cursor:pointer; }
+.admin-row-click:hover td { background:#14223a; }
+.admin-kv { display:grid; grid-template-columns:minmax(120px,max-content) minmax(0,1fr); gap:6px 14px; margin:0; font-size:13px; }
+.admin-kv dt { color:var(--muted); }
+.admin-kv dd { margin:0; overflow-wrap:anywhere; }
