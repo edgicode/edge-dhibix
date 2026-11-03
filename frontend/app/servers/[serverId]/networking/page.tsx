@@ -1,22 +1,77 @@
+"use client";
+
+import React, { use, useEffect, useState } from "react";
 import { ModulePage } from "../../../../components/module-page";
 import { CollectedNote, NoTelemetry, sectionFailed } from "../../../../components/telemetry";
-import { formatBitsPerSec, formatBytes, formatBytesPerSec, latestMetrics } from "../../../../lib/api";
+import { formatBitsPerSec, formatBytes, formatBytesPerSec, latestMetrics, LatestMetrics } from "../../../../lib/api";
+import { RefreshCw, AlertCircle } from "lucide-react";
 
-export const dynamic = "force-dynamic";
+export default function Page({ params }: { params: Promise<{ serverId: string }> }) {
+  const { serverId } = use(params);
+  const [l, setMetrics] = useState<LatestMetrics | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
-// Throughput is computed by the agent from /proc/net/dev counter differences
-// between consecutive samples; counters are cumulative since boot.
-export default async function Page({ params }: { params: Promise<{ serverId: string }> }) {
-  const { serverId } = await params;
-  const l = await latestMetrics(serverId);
-  if (!l) return <ModulePage serverId={serverId} title="networking"><NoTelemetry /></ModulePage>;
+  const loadData = async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const data = await latestMetrics(serverId);
+      setMetrics(data);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to load networking metrics");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadData();
+  }, [serverId]);
+
+  if (loading && !l) {
+    return (
+      <ModulePage serverId={serverId} title="networking">
+        <p className="muted">Loading networking metrics...</p>
+      </ModulePage>
+    );
+  }
+
+  if (!l) {
+    return (
+      <ModulePage serverId={serverId} title="networking">
+        {error && (
+          <div className="auth-banner error" style={{ marginBottom: 16 }}>
+            <AlertCircle size={16} />
+            <span>{error}</span>
+          </div>
+        )}
+        <NoTelemetry />
+      </ModulePage>
+    );
+  }
+
   const n = l.metrics.network;
   const failed = sectionFailed(l, "network");
   const ifaces = [...n.interfaces].sort((a, b) => Number(!!a.virtual) - Number(!!b.virtual) || a.name.localeCompare(b.name));
   const rate = (v: number) => (n.rate_valid ? formatBitsPerSec(v) : "Measuring…");
   const scope = n.totals_scope === "physical" ? "Physical interfaces only" : n.totals_scope ? "All non-loopback interfaces" : "";
+
   return (
     <ModulePage serverId={serverId} title="networking">
+      <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 12 }}>
+        <button
+          type="button"
+          className="btn secondary touch"
+          onClick={loadData}
+          disabled={loading}
+          title="Refresh networking metrics"
+        >
+          <RefreshCw size={13} className={loading ? "spin" : ""} style={{ marginRight: 5 }} />
+          Refresh
+        </button>
+      </div>
+
       {failed && <div className="card" style={{ marginBottom: 14 }}><p className="muted" style={{ margin: 0 }}>Network counters could not be collected this round: {failed}</p></div>}
       <section className="grid metric-grid">
         <div className="card"><div className="muted" style={{ fontSize: 12 }}>Incoming</div><div className="metric metric-sm">{rate(n.rx_bytes_per_sec)}</div>{n.rate_valid && <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>{formatBytesPerSec(n.rx_bytes_per_sec)}</div>}</div>

@@ -1,24 +1,79 @@
+"use client";
+
+import React, { use, useEffect, useState } from "react";
 import { ModulePage } from "../../../../components/module-page";
 import { CollectedNote, NoTelemetry, UsageBar, sectionFailed } from "../../../../components/telemetry";
-import { formatBytes, formatDuration, latestMetrics } from "../../../../lib/api";
-
-export const dynamic = "force-dynamic";
+import { formatBytes, formatDuration, latestMetrics, LatestMetrics } from "../../../../lib/api";
+import { RefreshCw, AlertCircle } from "lucide-react";
 
 const pct = (v?: number) => (v === undefined ? "—" : `${v.toFixed(1)}%`);
 
-// CPU from /proc/stat deltas, memory and swap from /proc/meminfo, load and
-// uptime from /proc/loadavg and /proc/uptime — all collected by the agent.
-export default async function Page({ params }: { params: Promise<{ serverId: string }> }) {
-  const { serverId } = await params;
-  const l = await latestMetrics(serverId);
-  if (!l) return <ModulePage serverId={serverId} title="health"><NoTelemetry /></ModulePage>;
+export default function Page({ params }: { params: Promise<{ serverId: string }> }) {
+  const { serverId } = use(params);
+  const [l, setMetrics] = useState<LatestMetrics | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const loadData = async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const data = await latestMetrics(serverId);
+      setMetrics(data);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to load health metrics");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadData();
+  }, [serverId]);
+
+  if (loading && !l) {
+    return (
+      <ModulePage serverId={serverId} title="health">
+        <p className="muted">Loading system health metrics...</p>
+      </ModulePage>
+    );
+  }
+
+  if (!l) {
+    return (
+      <ModulePage serverId={serverId} title="health">
+        {error && (
+          <div className="auth-banner error" style={{ marginBottom: 16 }}>
+            <AlertCircle size={16} />
+            <span>{error}</span>
+          </div>
+        )}
+        <NoTelemetry />
+      </ModulePage>
+    );
+  }
+
   const { cpu, memory: mem, swap, system: sys } = l.metrics;
   const cpuFailed = sectionFailed(l, "cpu");
   const memFailed = sectionFailed(l, "memory");
   const cores = sys.logical_cores || cpu.cores;
   const loadRatio = cores ? (sys.load1 / cores) * 100 : 0;
+
   return (
     <ModulePage serverId={serverId} title="health">
+      <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 12 }}>
+        <button
+          type="button"
+          className="btn secondary touch"
+          onClick={loadData}
+          disabled={loading}
+          title="Refresh health metrics"
+        >
+          <RefreshCw size={13} className={loading ? "spin" : ""} style={{ marginRight: 5 }} />
+          Refresh
+        </button>
+      </div>
+
       <section className="grid metric-grid">
         <div className="card">
           <div className="muted" style={{ fontSize: 12 }}>CPU</div>
