@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -166,13 +167,66 @@ func authMethods(t Target) ([]ssh.AuthMethod, error) {
 			}),
 		}, nil
 	case "private_key":
-		signer, err := ssh.ParsePrivateKey(t.Secret)
+		signer, err := ParsePrivateKey(t.Secret)
 		if err != nil {
-			return nil, errors.New("invalid private key (encrypted keys are not supported)")
+			return nil, err
 		}
 		return []ssh.AuthMethod{ssh.PublicKeys(signer)}, nil
 	}
 	return nil, errors.New("unsupported auth method")
+}
+
+// pemBlock matches one armored private key block. The body may contain any
+// whitespace (blank lines, CRLF, indentation, or be pasted on a single line).
+var pemBlock = regexp.MustCompile(`(?s)-----BEGIN ((?:[A-Z0-9]+ )*PRIVATE KEY)-----(.*?)-----END ((?:[A-Z0-9]+ )*PRIVATE KEY)-----`)
+
+// NormalizePrivateKey rewrites a pasted private key into canonical PEM so
+// both the OpenSSH format ("BEGIN OPENSSH PRIVATE KEY") and PEM formats
+// ("BEGIN PRIVATE KEY" PKCS#8, "BEGIN RSA/EC PRIVATE KEY") parse reliably even
+// when the paste added blank lines, CRLF line endings, indentation or joined
+// the lines with spaces. Input that does not look like an armored key is
+// returned trimmed and unchanged so the parser can report the error.
+func NormalizePrivateKey(secret []byte) []byte {
+	s := strings.TrimSpace(strings.ReplaceAll(string(secret), "\r\n", "\n"))
+	m := pemBlock.FindStringSubmatch(s)
+	if m == nil || m[1] != m[3] {
+		return []byte(s)
+	}
+	label, body := m[1], m[2]
+	// Legacy encrypted PEM carries "Proc-Type:" headers; leave it untouched.
+	if strings.Contains(body, ":") {
+		return []byte(m[0])
+	}
+	body = strings.Join(strings.Fields(body), "")
+	var b strings.Builder
+	b.WriteString("-----BEGIN " + label + "-----\n")
+	width := 64
+	if label == "OPENSSH PRIVATE KEY" {
+		width = 70
+	}
+	for len(body) > width {
+		b.WriteString(body[:width] + "\n")
+		body = body[width:]
+	}
+	if body != "" {
+		b.WriteString(body + "\n")
+	}
+	b.WriteString("-----END " + label + "-----\n")
+	return []byte(b.String())
+}
+
+// ParsePrivateKey accepts unencrypted OpenSSH and PEM (PKCS#8, PKCS#1, SEC1)
+// private keys, after normalising whitespace.
+func ParsePrivateKey(secret []byte) (ssh.Signer, error) {
+	signer, err := ssh.ParsePrivateKey(NormalizePrivateKey(secret))
+	if err != nil {
+		var pm *ssh.PassphraseMissingError
+		if errors.As(err, &pm) || strings.Contains(err.Error(), "encrypted") {
+			return nil, errors.New("encrypted private keys are not supported; remove the passphrase first")
+		}
+		return nil, errors.New("invalid private key: paste an unencrypted OpenSSH (BEGIN OPENSSH PRIVATE KEY) or PEM (BEGIN PRIVATE KEY / BEGIN RSA PRIVATE KEY) key")
+	}
+	return signer, nil
 }
 
 // ValidateSecret checks a credential is usable before it is stored.

@@ -303,7 +303,7 @@ may test connections and open sessions; others get `403`.
 | Method | Path | Role | Purpose |
 | --- | --- | --- | --- |
 | GET | `/api/v1/servers/{id}/ssh` | any | SSH target without secret: `{configured, config?, credential_key_configured}` |
-| PUT | `/api/v1/servers/{id}/ssh` | admin | Create/update `{host, port, username, auth_method: password\|private_key, secret}`; empty `secret` keeps the stored one. Changing host/port clears host-key trust |
+| PUT | `/api/v1/servers/{id}/ssh` | admin | Create/update `{host, port, username, auth_method: password\|private_key, secret}`; empty `secret` keeps the stored one. `private_key` accepts unencrypted OpenSSH (`BEGIN OPENSSH PRIVATE KEY`) or PEM (`BEGIN PRIVATE KEY` PKCS#8, `BEGIN RSA/EC PRIVATE KEY`) keys; stray whitespace is normalised before storing. Changing host/port clears host-key trust |
 | DELETE | `/api/v1/servers/{id}/ssh` | admin | Remove the target |
 | POST | `/api/v1/servers/{id}/ssh/scan` | any | Read the presented host key (no credentials sent): algorithm + SHA-256 fingerprint |
 | POST | `/api/v1/servers/{id}/ssh/trust` | admin | Pin `{fingerprint}`; must match a fresh scan |

@@ -315,6 +315,9 @@ func (a *API) putSSHConfig(w http.ResponseWriter, r *http.Request) {
 	var sealed []byte
 	switch {
 	case in.Secret != "":
+		if in.AuthMethod == "private_key" {
+			in.Secret = string(sshbroker.NormalizePrivateKey([]byte(in.Secret)))
+		}
 		if err := sshbroker.ValidateSecret(in.AuthMethod, []byte(in.Secret)); err != nil {
 			writeError(w, 400, err.Error())
 			return

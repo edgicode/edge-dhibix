@@ -23,6 +23,16 @@ function Modal({ title, onClose, children }: { title:string; onClose():void; chi
   );
 }
 
+/**
+ * Accepts OpenSSH ("BEGIN OPENSSH PRIVATE KEY") and PEM ("BEGIN PRIVATE KEY",
+ * "BEGIN RSA/EC PRIVATE KEY") keys. Blank lines, CRLF, indentation or a
+ * single-line paste are tolerated; the API normalises the key before storing.
+ */
+export function isPrivateKeyArmor(secret:string):boolean {
+  const m = /-----BEGIN ((?:[A-Z0-9]+ )*PRIVATE KEY)-----([\s\S]*?)-----END ((?:[A-Z0-9]+ )*PRIVATE KEY)-----/.exec(secret);
+  return !!m && m[1] === m[3] && m[2].trim().length > 0;
+}
+
 /** Client-side checks mirroring the API's validateSSHInput. */
 export function validateSSHForm(f:{ host:string; port:string; username:string; auth_method:SSHAuthMethod; secret:string }, hasStored:boolean, storedMethod?:SSHAuthMethod):string|null {
   const host = f.host.trim(), user = f.username.trim(), port = Number(f.port || 22);
@@ -30,7 +40,7 @@ export function validateSSHForm(f:{ host:string; port:string; username:string; a
   if (!Number.isInteger(port) || port < 1 || port > 65535) return "Port must be between 1 and 65535";
   if (!user || user.length > 64 || /[\s:@/\\]/.test(user)) return "Enter a valid SSH username";
   if (!f.secret && (!hasStored || storedMethod !== f.auth_method)) return f.auth_method === "password" ? "Password is required" : "Private key is required";
-  if (f.secret && f.auth_method === "private_key" && !/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(f.secret)) return "Private key must be in PEM/OpenSSH format";
+  if (f.secret && f.auth_method === "private_key" && !isPrivateKeyArmor(f.secret)) return "Private key must be in OpenSSH (BEGIN OPENSSH PRIVATE KEY) or PEM (BEGIN PRIVATE KEY) format";
   if (f.secret.length > 16384) return "Credential is too large";
   return null;
 }
@@ -82,19 +92,19 @@ export function SSHSettingsDialog({ serverId, canManage, onClose, onSaved }: { s
           <div className="term-seg">
             {(["password", "private_key"] as const).map((m) => (
               <button key={m} type="button" className={`btn ${form.auth_method === m ? "" : "secondary"}`} disabled={!canManage} onClick={() => setForm({ ...form, auth_method:m, secret:"" })}>
-                {m === "password" ? "Password" : "Private key (Ed25519/RSA)"}
+                {m === "password" ? "Password" : "Private key (Ed25519/RSA/ECDSA)"}
               </button>
             ))}
           </div>
         </div>
         <label className="term-field">
-          {form.auth_method === "password" ? "Password" : "Private key (PEM)"}
+          {form.auth_method === "password" ? "Password" : "Private key (OpenSSH or PEM)"}
           {stored && stored.auth_method === form.auth_method && <span className="muted"> — leave empty to keep the stored credential</span>}
           <div className="term-secret">
             {form.auth_method === "password"
               ? <input className="input mono" type={show ? "text" : "password"} value={form.secret} onChange={(e) => setForm({ ...form, secret:e.target.value })} disabled={!canManage} autoComplete="new-password" />
               : <textarea className="input mono" rows={5} value={form.secret} onChange={(e) => setForm({ ...form, secret:e.target.value })} disabled={!canManage} spellCheck={false}
-                  placeholder="-----BEGIN OPENSSH PRIVATE KEY-----" style={show ? undefined : ({ WebkitTextSecurity:"disc" } as React.CSSProperties)} />}
+                  placeholder={"-----BEGIN OPENSSH PRIVATE KEY-----\nor\n-----BEGIN PRIVATE KEY-----"} style={show ? undefined : ({ WebkitTextSecurity:"disc" } as React.CSSProperties)} />}
             <button type="button" className="icon-btn" onClick={() => setShow((s) => !s)} aria-label={show ? "Hide credential" : "Show credential"}>{show ? <EyeOff size={16} /> : <Eye size={16} />}</button>
           </div>
         </label>
