@@ -297,3 +297,39 @@ export function validName(n:string):string|null {
   if (new TextEncoder().encode(n).length > 255) return "Name is too long";
   return null;
 }
+
+// ---- Phase 3: SSH broker & web terminal ----
+export type SSHAuthMethod = "password" | "private_key";
+export type SSHConfig = { server_id:string; host:string; port:number; username:string; auth_method:SSHAuthMethod; host_key_algorithm?:string; host_key_fingerprint?:string; host_key_trusted_by?:string; host_key_trusted_at?:string; updated_by:string; updated_at:string };
+export type SSHConfigResponse = { configured:boolean; config?:SSHConfig; credential_key_configured:boolean };
+export type SSHConfigInput = { host:string; port:number; username:string; auth_method:SSHAuthMethod; secret?:string };
+export type HostKeyScan = { host_key:{ algorithm:string; fingerprint:string }; pinned:string; matches_pinned:boolean };
+export type TerminalStatus = {
+  server:{ id:string; name:string; host:string };
+  agent:{ status:string; last_seen?:string; version?:string };
+  ssh:{ configured:boolean; host?:string; port?:number; username?:string; host_key_trusted?:boolean; fingerprint?:string; reachable?:boolean };
+  credential_key_configured:boolean; active_sessions:number;
+  limits:{ max_sessions_per_user:number; max_sessions_per_server:number; max_output_bytes:number; idle_timeout_seconds:number; max_duration_seconds:number };
+  can_open:boolean; can_manage:boolean; actor:string;
+};
+export type TerminalTicket = { ticket:string; expires_at:string; path:string };
+export type TerminalSession = { id:string; server_id:string; actor:string; remote_addr:string; started_at:string; ended_at?:string; end_reason?:string; bytes_in:number; bytes_out:number; live:boolean };
+
+const sid = (id:string) => `/servers/${encodeURIComponent(id)}`;
+export const getSSHConfig = (serverId:string) => api<SSHConfigResponse>(`${sid(serverId)}/ssh`);
+export const updateSSHConfig = (serverId:string, input:SSHConfigInput) => api<SSHConfigResponse>(`${sid(serverId)}/ssh`, { method:"PUT", body:JSON.stringify(input) });
+export const deleteSSHConfig = (serverId:string) => api<{ deleted:boolean }>(`${sid(serverId)}/ssh`, { method:"DELETE" });
+export const scanHostKey = (serverId:string) => api<HostKeyScan>(`${sid(serverId)}/ssh/scan`, { method:"POST" });
+export const trustHostKey = (serverId:string, fingerprint:string) => api<SSHConfigResponse>(`${sid(serverId)}/ssh/trust`, { method:"POST", body:JSON.stringify({ fingerprint }) });
+export const untrustHostKey = (serverId:string) => api<SSHConfigResponse>(`${sid(serverId)}/ssh/trust`, { method:"DELETE" });
+export const testSSH = (serverId:string) => api<{ ok:boolean; error?:string; latency_ms?:number; server_version?:string }>(`${sid(serverId)}/ssh/test`, { method:"POST" });
+export const getTerminalStatus = (serverId:string) => api<TerminalStatus>(`${sid(serverId)}/terminal/status`);
+export const issueTerminalTicket = (serverId:string) => api<TerminalTicket>(`${sid(serverId)}/terminal/tickets`, { method:"POST" });
+export const listTerminalSessions = (serverId:string) => api<{ sessions:TerminalSession[] }>(`${sid(serverId)}/terminal/sessions`);
+export const terminateSession = (serverId:string, sessionId:string) =>
+  api<{ terminated:boolean }>(`${sid(serverId)}/terminal/sessions/${encodeURIComponent(sessionId)}/terminate`, { method:"POST" });
+/** WebSocket URL for a ticket; the ticket is the only credential sent. */
+export function terminalWsUrl(path:string, ticket:string, cols:number, rows:number):string {
+  const base = API_URL.replace(/^http/, "ws");
+  return `${base}${path}?ticket=${encodeURIComponent(ticket)}&cols=${cols}&rows=${rows}`;
+}
