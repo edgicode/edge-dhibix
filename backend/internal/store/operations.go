@@ -364,8 +364,8 @@ func (s *Store) ClaimOperations(ctx context.Context, serverID string, types []st
   SELECT id FROM operation_jobs
   WHERE server_id=$1 AND status='queued' AND type = ANY($2) AND cancel_requested_at IS NULL
   ORDER BY created_at, id LIMIT $3 FOR UPDATE SKIP LOCKED)
-UPDATE operation_jobs o SET status='pending', dispatched_at=$4, updated_at=$4,
-  deadline_at=$4 + make_interval(secs => o.timeout_seconds + $5::int)
+UPDATE operation_jobs o SET status='pending', dispatched_at=$4::timestamptz, updated_at=$4::timestamptz,
+  deadline_at=$4::timestamptz + make_interval(secs => o.timeout_seconds + $5::int)
 FROM picked WHERE o.id=picked.id
 RETURNING o.id,o.type,o.params,o.timeout_seconds,o.deadline_at,o.attempt,o.created_at`, serverID, types, limit, now, int(grace/time.Second))
 	if err != nil {
@@ -424,8 +424,8 @@ func (s *Store) ReconcileHeld(ctx context.Context, serverID string, held []strin
 	}
 	defer tx.Rollback()
 	const reason = "the agent stopped tracking this operation (agent restart or lost delivery); its outcome is unknown"
-	rows, err := tx.QueryContext(ctx, `UPDATE operation_jobs SET status='failed', error=$4, completed_at=$3, updated_at=$3
- WHERE server_id=$1 AND status IN ('pending','running') AND dispatched_at < $3 - make_interval(secs => $5::int)
+	rows, err := tx.QueryContext(ctx, `UPDATE operation_jobs SET status='failed', error=$4, completed_at=$3::timestamptz, updated_at=$3::timestamptz
+ WHERE server_id=$1 AND status IN ('pending','running') AND dispatched_at < $3::timestamptz - make_interval(secs => $5::int)
    AND NOT (id::text = ANY($2))
  RETURNING id, type, status`, serverID, held, now, reason, int(lostAfter/time.Second))
 	if err != nil {
