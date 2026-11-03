@@ -2,14 +2,15 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowUp, ChevronRight, Copy, Download, Eye, EyeOff, File, FileCode, FileText, Folder, FolderPlus, Info,
-  KeyRound, Link2, MoreVertical, Pencil, RefreshCw, Save, Search, Shield, Trash2, Upload, User, X,
+  Archive, ArrowUp, ChevronLeft, ChevronRight, Copy, Download, Eye, EyeOff, File, FileArchive, FileCode, FileText, Folder, FolderInput,
+  FolderPlus, HardDrive, Image as ImageIcon, Info, KeyRound, Link2, MoreVertical, Pencil, RefreshCw, Save, Search, Shield, Trash2, Upload, User, X,
 } from "lucide-react";
 import {
-  FILE_MAX_READ, FILE_MAX_WRITE, FileEntry, FileListResult, FileStatResult, base64ToBytes, bytesToBase64,
-  fileChmod, fileChown, fileCopy, fileDelete, fileList, fileMkdir, fileRead, fileRename, fileStat, fileWrite,
-  formatBytes, joinPath, sha256Hex, utf8ToBase64, validName,
+  ArchiveFormat, FILE_LIST_PAGE, FILE_MAX_READ, FILE_MAX_UPLOAD, FILE_MAX_WRITE, FileDirSizeResult, FileEntry, FileListResult, FileStatResult,
+  base64ToBytes, fileArchive, fileChmod, fileChown, fileCopy, fileDelete, fileDirSize, fileExtract, fileList, fileMkdir, fileRead, fileRename,
+  fileStat, fileUpload, fileWrite, formatBytes, joinPath, sha256Hex, utf8ToBase64, validName,
 } from "../lib/api";
+import { Token, archiveStem, imageMime, isArchiveName, langFor, tokenize } from "../lib/highlight";
 
 const QUICK_ROOTS = ["/var/www", "/srv", "/etc", "/home", "/opt", "/var/log", "/tmp"];
 const DOWNLOAD_LIMIT = 1 << 20; // 16 sequential 64 KiB reads
@@ -22,7 +23,9 @@ type Dialog =
   | { kind: "rename"; entry: FileEntry } | { kind: "copy"; entry: FileEntry }
   | { kind: "chmod"; entry: FileEntry } | { kind: "chown"; entry: FileEntry }
   | { kind: "delete"; entries: FileEntry[] } | { kind: "move"; entries: FileEntry[] }
+  | { kind: "archive"; entries: FileEntry[] } | { kind: "extract"; entry: FileEntry }
   | null;
+type UploadState = { name: string; index: number; count: number; sent: number; total: number };
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : "Request failed");
 const isDir = (e: FileEntry) => e.type === "dir" || (e.type === "symlink" && !!e.target_is_dir);
@@ -30,9 +33,28 @@ const isDir = (e: FileEntry) => e.type === "dir" || (e.type === "symlink" && !!e
 function iconFor(e: FileEntry) {
   if (e.type === "symlink") return <Link2 size={18} />;
   if (isDir(e)) return <Folder size={18} />;
+  if (isArchiveName(e.name)) return <FileArchive size={18} />;
+  if (imageMime(e.name)) return <ImageIcon size={18} />;
   if (CODE_EXT.test(e.name)) return <FileCode size={18} />;
   if (TEXT_EXT.test(e.name)) return <FileText size={18} />;
   return <File size={18} />;
+}
+
+/** Reads a whole file (up to `limit` bytes) with sequential bounded reads. */
+async function readAll(serverId: string, path: string, limit: number): Promise<Uint8Array> {
+  const chunks: Uint8Array[] = [];
+  let offset = 0;
+  for (;;) {
+    const r = await fileRead(serverId, path, offset, FILE_MAX_READ);
+    if (offset === 0 && r.size > limit) throw new Error(`Files larger than ${formatBytes(limit)} can't be transferred through the agent channel.`);
+    const bytes = r.encoding === "base64" ? base64ToBytes(r.content) : new TextEncoder().encode(r.content);
+    chunks.push(bytes); offset += r.length;
+    if (r.eof || r.length === 0 || offset >= limit) break;
+  }
+  const out = new Uint8Array(offset);
+  let at = 0;
+  for (const c of chunks) { out.set(c, at); at += c.length; }
+  return out;
 }
 
 export function FileManager({ serverId }: { serverId: string }) {
@@ -49,17 +71,21 @@ export function FileManager({ serverId }: { serverId: string }) {
   const [dialog, setDialog] = useState<Dialog>(null);
   const [editing, setEditing] = useState<FileEntry | null>(null);
   const [props, setProps] = useState<FileEntry | null>(null);
+  const [preview, setPreview] = useState<FileEntry | null>(null);
   const [busy, setBusy] = useState(false);
+  const [offset, setOffset] = useState(0);
+  const [uploading, setUploading] = useState<UploadState | null>(null);
+  const uploadAbort = useRef<AbortController | null>(null);
   const uploadRef = useRef<HTMLInputElement>(null);
   const reqId = useRef(0);
 
-  const load = useCallback(async (p: string, hidden: boolean) => {
+  const load = useCallback(async (p: string, hidden: boolean, off = 0) => {
     const id = ++reqId.current;
     setLoading(true);
     try {
-      const res = await fileList(serverId, p, hidden);
+      const res = await fileList(serverId, p, hidden, off);
       if (id !== reqId.current) return;
-      setListing(res); setPath(res.path); setError(null); setSelected(new Set());
+      setListing(res); setPath(res.path); setOffset(res.offset ?? off); setError(null); setSelected(new Set());
     } catch (e) {
       if (id === reqId.current) setError(errMsg(e));
     } finally {
@@ -70,11 +96,16 @@ export function FileManager({ serverId }: { serverId: string }) {
   useEffect(() => { load(path, showHidden); }, [showHidden]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const go = (p: string) => { setQuery(""); load(p, showHidden); };
-  const refresh = () => load(path, showHidden);
+  const refresh = () => load(path, showHidden, offset);
+  const pageSize = listing?.page_size || FILE_LIST_PAGE;
+  const total = listing?.total ?? listing?.entries.length ?? 0;
+  const hasPrev = offset > 0;
+  const hasNext = !!listing?.truncated;
+  const page = (off: number) => load(path, showHidden, Math.max(0, off));
 
   async function act(fn: () => Promise<unknown>, done: string) {
     setBusy(true);
-    try { await fn(); setNotice(done); setError(null); setDialog(null); await load(path, showHidden); }
+    try { await fn(); setNotice(done); setError(null); setDialog(null); await load(path, showHidden, offset); }
     catch (e) { setError(errMsg(e)); }
     finally { setBusy(false); }
   }
@@ -108,15 +139,7 @@ export function FileManager({ serverId }: { serverId: string }) {
     if (e.size > DOWNLOAD_LIMIT) { setError(`Downloads are limited to ${formatBytes(DOWNLOAD_LIMIT)} through the agent channel.`); return; }
     setBusy(true);
     try {
-      const chunks: Uint8Array[] = [];
-      let offset = 0;
-      for (;;) {
-        const r = await fileRead(serverId, e.path, offset, FILE_MAX_READ);
-        const bytes = r.encoding === "base64" ? base64ToBytes(r.content) : new TextEncoder().encode(r.content);
-        chunks.push(bytes); offset += r.length;
-        if (r.eof || r.length === 0) break;
-      }
-      const blob = new Blob(chunks as BlobPart[]);
+      const blob = new Blob([await readAll(serverId, e.path, DOWNLOAD_LIMIT)] as BlobPart[]);
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url; a.download = e.name; a.click();
@@ -129,16 +152,30 @@ export function FileManager({ serverId }: { serverId: string }) {
   async function upload(files: FileList | null) {
     if (!files?.length) return;
     const list = Array.from(files);
-    const tooBig = list.filter((f) => f.size > FILE_MAX_WRITE);
-    if (tooBig.length) { setError(`${tooBig.map((f) => f.name).join(", ")} exceed the ${formatBytes(FILE_MAX_WRITE)} upload limit.`); return; }
+    if (uploadRef.current) uploadRef.current.value = "";
+    const tooBig = list.filter((f) => f.size > FILE_MAX_UPLOAD);
+    if (tooBig.length) { setError(`${tooBig.map((f) => f.name).join(", ")} exceed the ${formatBytes(FILE_MAX_UPLOAD)} upload limit.`); return; }
     for (const f of list) { const bad = validName(f.name); if (bad) { setError(`${f.name}: ${bad}`); return; } }
+    const existing = new Set((listing?.entries ?? []).map((e) => e.name));
+    const clashes = list.filter((f) => existing.has(f.name));
+    let overwrite = false;
+    if (clashes.length) {
+      if (!window.confirm(`${clashes.map((f) => f.name).join(", ")} already exist${clashes.length === 1 ? "s" : ""} here. Replace?`)) return;
+      overwrite = true;
+    }
+    const ctrl = new AbortController();
+    uploadAbort.current = ctrl;
     await act(async () => {
-      for (const f of list) {
-        const b64 = bytesToBase64(new Uint8Array(await f.arrayBuffer()));
-        await fileWrite(serverId, joinPath(path, f.name), b64, { createOnly: true });
+      for (let i = 0; i < list.length; i++) {
+        const f = list[i];
+        setUploading({ name: f.name, index: i + 1, count: list.length, sent: 0, total: f.size });
+        await fileUpload(serverId, joinPath(path, f.name), f, {
+          overwrite, signal: ctrl.signal,
+          onProgress: (sent, total) => setUploading({ name: f.name, index: i + 1, count: list.length, sent, total }),
+        });
       }
     }, `Uploaded ${list.length} file${list.length > 1 ? "s" : ""}`);
-    if (uploadRef.current) uploadRef.current.value = "";
+    setUploading(null); uploadAbort.current = null;
   }
 
   const sortBtn = (key: SortKey, label: string) => (
@@ -196,10 +233,22 @@ export function FileManager({ serverId }: { serverId: string }) {
         {error && <div className="auth-banner error fm-banner"><span>{error}</span><button type="button" className="icon-btn" onClick={() => setError(null)} aria-label="Dismiss"><X size={14} /></button></div>}
         {notice && !error && <div className="auth-banner fm-banner"><span>{notice}</span><button type="button" className="icon-btn" onClick={() => setNotice(null)} aria-label="Dismiss"><X size={14} /></button></div>}
 
+        {uploading && (
+          <div className="fm-progress" role="status" aria-live="polite">
+            <div className="fm-progress-head">
+              <span className="fm-break">Uploading {uploading.name}{uploading.count > 1 ? ` (${uploading.index}/${uploading.count})` : ""}</span>
+              <span className="muted">{formatBytes(uploading.sent)} / {formatBytes(uploading.total)}</span>
+              <button type="button" className="btn secondary" onClick={() => uploadAbort.current?.abort()}>Cancel</button>
+            </div>
+            <div className="bar"><span style={{ width: `${uploading.total ? Math.round((uploading.sent / uploading.total) * 100) : 100}%` }} /></div>
+          </div>
+        )}
+
         {selectedEntries.length > 0 && (
           <div className="fm-bulk">
             <span>{selectedEntries.length} selected</span>
-            <button type="button" className="btn secondary" onClick={() => setDialog({ kind: "move", entries: selectedEntries })}>Move</button>
+            <button type="button" className="btn secondary" onClick={() => setDialog({ kind: "move", entries: selectedEntries })}><FolderInput size={13} /> Move</button>
+            <button type="button" className="btn secondary" onClick={() => setDialog({ kind: "archive", entries: selectedEntries })}><Archive size={13} /> Compress</button>
             <button type="button" className="btn danger" onClick={() => setDialog({ kind: "delete", entries: selectedEntries })}><Trash2 size={13} /> Delete</button>
             <button type="button" className="btn secondary" onClick={() => setSelected(new Set())}>Clear</button>
           </div>
@@ -223,7 +272,7 @@ export function FileManager({ serverId }: { serverId: string }) {
               <input type="checkbox" aria-label={`Select ${e.name}`} checked={selected.has(e.path)} onChange={() => toggle(e.path)} />
               <span className="fm-icon">{iconFor(e)}</span>
               <button type="button" className="fm-name" title={e.symlink_target ? `${e.name} → ${e.symlink_target}` : e.name}
-                onClick={() => (isDir(e) ? go(e.path) : e.type === "file" ? setEditing(e) : setProps(e))}>
+                onClick={() => (isDir(e) ? go(e.path) : e.type === "file" ? (imageMime(e.name) ? setPreview(e) : setEditing(e)) : setProps(e))}>
                 {e.name}{e.symlink_target && <span className="muted"> → {e.symlink_target}</span>}
               </button>
               <span className="fm-col-size muted">{isDir(e) ? "—" : formatBytes(e.size)}</span>
@@ -234,10 +283,13 @@ export function FileManager({ serverId }: { serverId: string }) {
                 <button type="button" className="icon-btn" aria-label={`Actions for ${e.name}`} onClick={() => setMenu(menu === e.path ? null : e.path)}><MoreVertical size={18} /></button>
                 {menu === e.path && (
                   <div className="fm-menu" role="menu" onClick={() => setMenu(null)}>
+                    {e.type === "file" && imageMime(e.name) && <button role="menuitem" onClick={() => setPreview(e)}><ImageIcon size={14} /> Preview</button>}
                     {e.type === "file" && <button role="menuitem" onClick={() => setEditing(e)}><Pencil size={14} /> Open / edit</button>}
                     {e.type === "file" && <button role="menuitem" onClick={() => download(e)}><Download size={14} /> Download</button>}
                     <button role="menuitem" onClick={() => setDialog({ kind: "rename", entry: e })}><Pencil size={14} /> Rename / move</button>
                     <button role="menuitem" onClick={() => setDialog({ kind: "copy", entry: e })}><Copy size={14} /> Copy</button>
+                    <button role="menuitem" onClick={() => setDialog({ kind: "archive", entries: [e] })}><Archive size={14} /> Compress</button>
+                    {e.type === "file" && isArchiveName(e.name) && <button role="menuitem" onClick={() => setDialog({ kind: "extract", entry: e })}><FolderInput size={14} /> Extract</button>}
                     <button role="menuitem" onClick={() => setDialog({ kind: "chmod", entry: e })}><Shield size={14} /> Permissions</button>
                     <button role="menuitem" onClick={() => setDialog({ kind: "chown", entry: e })}><User size={14} /> Owner</button>
                     <button role="menuitem" onClick={() => setProps(e)}><Info size={14} /> Properties</button>
@@ -248,11 +300,18 @@ export function FileManager({ serverId }: { serverId: string }) {
             </li>
           ))}
         </ul>
-        {listing?.truncated && <p className="muted fm-foot">Only the first 2,000 entries are shown.</p>}
+        {(hasPrev || hasNext) && (
+          <div className="fm-pager">
+            <span className="muted">{(offset + 1).toLocaleString()}–{(offset + (listing?.entries.length ?? 0)).toLocaleString()} of {total.toLocaleString()}</span>
+            <button type="button" className="btn secondary touch" disabled={!hasPrev || loading} onClick={() => page(offset - pageSize)}><ChevronLeft size={14} /> Previous</button>
+            <button type="button" className="btn secondary touch" disabled={!hasNext || loading} onClick={() => page(offset + pageSize)}>Next <ChevronRight size={14} /></button>
+          </div>
+        )}
       </div>
 
       {dialog && <ActionDialog dialog={dialog} dir={path} busy={busy} onClose={() => setDialog(null)} serverId={serverId} act={act} />}
       {editing && <Editor serverId={serverId} entry={editing} onClose={(changed) => { setEditing(null); if (changed) refresh(); }} />}
+      {preview && <ImagePreview serverId={serverId} entry={preview} onClose={() => setPreview(null)} />}
       {props && <Properties serverId={serverId} entry={props} onClose={() => setProps(null)} />}
     </div>
   );
@@ -289,6 +348,8 @@ function ActionDialog({ dialog, dir, busy, onClose, serverId, act }: {
       case "chmod": return dialog.entry.mode;
       case "chown": return dialog.entry.owner || String(dialog.entry.uid);
       case "move": return dir;
+      case "archive": return joinPath(dir, `${dialog.entries.length === 1 ? dialog.entries[0].name : "archive"}.zip`);
+      case "extract": return joinPath(dir, archiveStem(dialog.entry.name));
       default: return "";
     }
   })();
@@ -296,6 +357,11 @@ function ActionDialog({ dialog, dir, busy, onClose, serverId, act }: {
   const [value2, setValue2] = useState(dialog.kind === "chown" ? dialog.entry.group || String(dialog.entry.gid) : "");
   const [flag, setFlag] = useState(false);
   const [confirmText, setConfirmText] = useState("");
+  const [format, setFormat] = useState<ArchiveFormat>("zip");
+  const changeFormat = (f: ArchiveFormat) => {
+    setValue((v) => v.replace(/\.(zip|tar\.gz|tgz|tar)$/i, "") + "." + f);
+    setFormat(f);
+  };
 
   let title = "", invalid: string | null = null, submit: () => void = () => {}, body: React.ReactNode = null, danger = false;
   const absErr = (p: string) => (!p.startsWith("/") ? "Path must be absolute" : p.split("/").includes("..") ? "Path must not contain '..'" : null);
@@ -328,6 +394,38 @@ function ActionDialog({ dialog, dir, busy, onClose, serverId, act }: {
       body = <><Field label="Destination folder" value={value} onChange={setValue} autoFocus mono /><Check label="Overwrite existing files" checked={flag} onChange={setFlag} /></>;
       break;
     }
+    case "archive": {
+      const n = dialog.entries.length;
+      title = `Compress ${n === 1 ? dialog.entries[0].name : `${n} items`}`;
+      invalid = absErr(value) || (dialog.entries.some((e) => value === e.path || value.startsWith(e.path + "/")) ? "The archive can't be saved inside an item being compressed" : null);
+      submit = () => act(async () => {
+        const r = await fileArchive(serverId, dialog.entries.map((e) => e.path), value, format, flag);
+        return r;
+      }, `Created ${value.split("/").pop()}`);
+      body = (
+        <>
+          <div className="fm-field"><span className="muted">Format</span>
+            <div className="range-tabs">{(["zip", "tar.gz", "tar"] as const).map((f) => (
+              <button key={f} type="button" className={format === f ? "active" : ""} onClick={() => changeFormat(f)}>{f.toUpperCase()}</button>
+            ))}</div>
+          </div>
+          <Field label="Save archive as" value={value} onChange={setValue} autoFocus mono />
+          <Check label="Overwrite if it exists" checked={flag} onChange={setFlag} />
+        </>
+      );
+      break;
+    }
+    case "extract":
+      title = `Extract ${dialog.entry.name}`; invalid = absErr(value);
+      submit = () => act(() => fileExtract(serverId, dialog.entry.path, value, flag), `Extracted to ${value}`);
+      body = (
+        <>
+          <Field label="Extract into folder" value={value} onChange={setValue} autoFocus mono />
+          <Check label="Overwrite existing files" checked={flag} onChange={setFlag} />
+          <p className="muted fm-hint">Entries that would land outside this folder are refused.</p>
+        </>
+      );
+      break;
     case "chmod": {
       title = `Permissions for ${dialog.entry.name}`; invalid = OCTAL.test(value) ? null : "Enter an octal mode like 644 or 0755";
       const m = OCTAL.test(value) ? parseInt(value, 8) : 0;
@@ -393,6 +491,33 @@ function Check({ label, checked, onChange }: { label: string; checked: boolean; 
 
 // ---------------------------------------------------------------------------
 
+const IMAGE_PREVIEW_LIMIT = 4 << 20;
+
+function ImagePreview({ serverId, entry, onClose }: { serverId: string; entry: FileEntry; onClose: () => void }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true, made: string | null = null;
+    readAll(serverId, entry.path, IMAGE_PREVIEW_LIMIT)
+      .then((bytes) => { if (!alive) return; made = URL.createObjectURL(new Blob([bytes] as BlobPart[], { type: imageMime(entry.name) || "application/octet-stream" })); setUrl(made); })
+      .catch((e) => alive && setError(errMsg(e)));
+    return () => { alive = false; if (made) URL.revokeObjectURL(made); };
+  }, [serverId, entry.path, entry.name]);
+  return (
+    <Modal title={entry.path} onClose={onClose} wide>
+      {error && <div className="auth-banner error fm-banner"><span>{error}</span></div>}
+      {!url && !error && <p className="muted">Loading preview…</p>}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      {url && <div className="fm-image"><img src={url} alt={entry.name} /></div>}
+      <div className="fm-modal-actions"><span className="muted fm-status">{formatBytes(entry.size)}</span><button type="button" className="btn secondary" onClick={onClose}>Close</button></div>
+    </Modal>
+  );
+}
+
+function Highlighted({ tokens }: { tokens: Token[] }) {
+  return <>{tokens.map((t, i) => (t.kind === "plain" ? t.text : <span key={i} className={`hl-${t.kind}`}>{t.text}</span>))}</>;
+}
+
 function Editor({ serverId, entry, onClose }: { serverId: string; entry: FileEntry; onClose: (changed: boolean) => void }) {
   const [state, setState] = useState<{ content: string; sha?: string; editable: boolean; reason?: string } | null>(null);
   const [text, setText] = useState("");
@@ -401,6 +526,8 @@ function Editor({ serverId, entry, onClose }: { serverId: string; entry: FileEnt
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const gutter = useRef<HTMLDivElement>(null);
+  const overlay = useRef<HTMLPreElement>(null);
+  const lang = useMemo(() => langFor(entry.name), [entry.name]);
 
   const open = useCallback(async () => {
     setState(null); setError(null); setConflict(false);
@@ -444,6 +571,7 @@ function Editor({ serverId, entry, onClose }: { serverId: string; entry: FileEnt
   }
 
   const lines = text.split("\n").length;
+  const tokens = useMemo(() => tokenize(text, state?.editable === false && state.content === "(binary content)" ? "none" : lang), [text, lang, state]);
   return (
     <Modal title={entry.path} onClose={close} wide>
       {!state && !error && <p className="muted">Loading…</p>}
@@ -453,10 +581,16 @@ function Editor({ serverId, entry, onClose }: { serverId: string; entry: FileEnt
           {state.reason && <p className="muted fm-hint">{state.reason}</p>}
           <div className="fm-editor">
             <div className="fm-gutter mono" ref={gutter} aria-hidden>{Array.from({ length: lines }, (_, i) => <div key={i}>{i + 1}</div>)}</div>
+            <div className="fm-code">
+            <pre className="fm-hl mono" ref={overlay} aria-hidden><Highlighted tokens={tokens} />{"\n"}</pre>
             <textarea className="mono" value={text} readOnly={!state.editable} spellCheck={false} wrap="off"
               onChange={(e) => setText(e.target.value)}
-              onScroll={(e) => { if (gutter.current) gutter.current.scrollTop = e.currentTarget.scrollTop; }}
+              onScroll={(e) => {
+                if (gutter.current) gutter.current.scrollTop = e.currentTarget.scrollTop;
+                if (overlay.current) { overlay.current.scrollTop = e.currentTarget.scrollTop; overlay.current.scrollLeft = e.currentTarget.scrollLeft; }
+              }}
               onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === "s") { e.preventDefault(); save(); } }} />
+            </div>
           </div>
           <div className="fm-modal-actions">
             <span className={`muted fm-status${tooBig ? " danger-text" : ""}`}>
@@ -474,6 +608,12 @@ function Editor({ serverId, entry, onClose }: { serverId: string; entry: FileEnt
 function Properties({ serverId, entry, onClose }: { serverId: string; entry: FileEntry; onClose: () => void }) {
   const [stat, setStat] = useState<FileStatResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [size, setSize] = useState<FileDirSizeResult | null>(null);
+  const [sizing, setSizing] = useState(false);
+  async function calcSize() {
+    setSizing(true); setError(null);
+    try { setSize(await fileDirSize(serverId, entry.path)); } catch (err) { setError(errMsg(err)); } finally { setSizing(false); }
+  }
   useEffect(() => { fileStat(serverId, entry.path).then(setStat).catch((e) => setError(errMsg(e))); }, [serverId, entry.path]);
   const e = stat?.entry ?? entry;
   const rows: [string, React.ReactNode][] = [
@@ -482,6 +622,9 @@ function Properties({ serverId, entry, onClose }: { serverId: string; entry: Fil
     ["Owner", `${e.owner || "?"} (${e.uid})`], ["Group", `${e.group || "?"} (${e.gid})`],
     ["Modified", new Date(e.mod_time).toLocaleString()],
   ];
+  if (isDir(e)) rows.push(["Contents", size
+    ? <span key="ds">{formatBytes(size.size)} · {size.files.toLocaleString()} files · {size.dirs.toLocaleString()} folders{size.skipped ? ` · ${size.skipped} unreadable` : ""}{size.truncated ? " (partial)" : ""}</span>
+    : <button key="ds" type="button" className="btn secondary" disabled={sizing} onClick={calcSize}><HardDrive size={13} /> {sizing ? "Calculating…" : "Calculate size"}</button>]);
   if (e.symlink_target) rows.push(["Link target", <code key="t">{e.symlink_target}</code>]);
   if (stat?.sha256) rows.push(["SHA-256", <code key="s" className="fm-break"><KeyRound size={12} /> {stat.sha256}</code>]);
   return (

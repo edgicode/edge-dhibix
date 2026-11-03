@@ -163,12 +163,20 @@ export type FileEntry = {
   name:string; path:string; type:"file"|"dir"|"symlink"|"other"|string; size:number; mode:string; permissions:string;
   uid:number; gid:number; owner?:string; group?:string; mod_time:string; symlink_target?:string; target_is_dir?:boolean;
 };
-export type FileListResult = { path:string; parent:string; entries:FileEntry[]; truncated:boolean; hidden_count:number; self:FileEntry; roots:string[] };
+export type FileListResult = { path:string; parent:string; entries:FileEntry[]; truncated:boolean; hidden_count:number; self:FileEntry; roots:string[]; offset?:number; total?:number; page_size?:number };
+export type FileDirSizeResult = { path:string; size:number; files:number; dirs:number; other:number; skipped:number; truncated:boolean };
+export type FileArchiveResult = { path:string; format:string; files:number; input_bytes:number; size:number; skipped:number };
+export type FileExtractResult = { path:string; dest:string; format:string; files:number; dirs:number; bytes:number; skipped:number };
+export type ArchiveFormat = "zip" | "tar" | "tar.gz";
 export type FileStatResult = { entry:FileEntry; sha256?:string };
 export type FileReadResult = { path:string; size:number; offset:number; length:number; eof:boolean; mode:string; mod_time:string; sha256?:string; encoding:"utf-8"|"base64"; content:string };
 
 /** Limits enforced by the API and agent; mirrored here for early feedback. */
-export const FILE_MAX_WRITE = 8 << 10;
+export const FILE_MAX_WRITE = 64 << 10;
+/** Raw bytes per file.upload chunk (base64 must fit in the 96 KiB params limit). */
+export const FILE_UPLOAD_CHUNK = 60 << 10;
+export const FILE_MAX_UPLOAD = 256 << 20;
+export const FILE_LIST_PAGE = 250;
 export const FILE_MAX_READ = 64 << 10;
 
 const TERMINAL = new Set(["succeeded", "failed", "cancelled", "timed_out"]);
@@ -200,8 +208,48 @@ export async function executeOperation<T = unknown>(
   return op.result as T;
 }
 
-export const fileList = (serverId:string, path:string, showHidden = false) =>
-  executeOperation<FileListResult>(serverId, "file.list", { path, show_hidden: showHidden });
+export const fileList = (serverId:string, path:string, showHidden = false, offset = 0) =>
+  executeOperation<FileListResult>(serverId, "file.list", { path, show_hidden: showHidden, offset: offset || undefined });
+export const fileDirSize = (serverId:string, path:string) =>
+  executeOperation<FileDirSizeResult>(serverId, "file.dirsize", { path }, { timeoutMs: 10 * 60_000 });
+export const fileArchive = (serverId:string, sources:string[], dest:string, format:ArchiveFormat, overwrite = false) =>
+  executeOperation<FileArchiveResult>(serverId, "file.archive", { sources, dest, format, overwrite: overwrite || undefined }, { timeoutMs: 30 * 60_000 });
+export const fileExtract = (serverId:string, path:string, dest:string, overwrite = false) =>
+  executeOperation<FileExtractResult>(serverId, "file.extract", { path, dest, overwrite: overwrite || undefined }, { timeoutMs: 30 * 60_000 });
+
+export function newUploadId():string {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+/**
+ * Uploads a file in FILE_UPLOAD_CHUNK pieces through file.upload. The agent
+ * stages the chunks and atomically installs the file after verifying the
+ * total size and SHA-256 on the final chunk.
+ */
+export async function fileUpload(
+  serverId:string, path:string, file:Blob,
+  opts:{ overwrite?:boolean; signal?:AbortSignal; onProgress?:(sent:number, total:number) => void } = {},
+):Promise<{ path:string; size:number; sha256:string }> {
+  if (file.size > FILE_MAX_UPLOAD) throw new Error(`Uploads are limited to ${formatBytes(FILE_MAX_UPLOAD)}`);
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const sha256 = await sha256Hex(bytes);
+  const uploadId = newUploadId();
+  let offset = 0;
+  opts.onProgress?.(0, bytes.length);
+  do {
+    if (opts.signal?.aborted) throw new Error("Upload cancelled");
+    const chunk = bytes.subarray(offset, offset + FILE_UPLOAD_CHUNK);
+    const final = offset + chunk.length >= bytes.length;
+    await executeOperation(serverId, "file.upload", {
+      path, upload_id: uploadId, offset, content_base64: bytesToBase64(chunk), final: final || undefined,
+      total_size: final ? bytes.length : undefined, sha256: final ? sha256 : undefined, overwrite: final && opts.overwrite ? true : undefined,
+    }, { signal: opts.signal, intervalMs: 150 });
+    offset += chunk.length;
+    opts.onProgress?.(offset, bytes.length);
+  } while (offset < bytes.length);
+  return { path, size: bytes.length, sha256 };
+}
 export const fileStat = (serverId:string, path:string) => executeOperation<FileStatResult>(serverId, "file.stat", { path });
 export const fileRead = (serverId:string, path:string, offset = 0, length = FILE_MAX_READ) =>
   executeOperation<FileReadResult>(serverId, "file.read", { path, offset, length });
