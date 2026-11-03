@@ -4,7 +4,7 @@ import React, { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth, PendingAuthSession } from "../../../components/auth-guard";
 import { verifyPasskey } from "../../../lib/webauthn";
-import { Fingerprint, AlertCircle, CheckCircle2, Shield, ArrowRight } from "lucide-react";
+import { Fingerprint, AlertCircle, CheckCircle2 } from "lucide-react";
 import Link from "next/link";
 
 function PasskeyAuthForm() {
@@ -110,8 +110,6 @@ function PasskeyAuthForm() {
     );
   }
 
-  const username = pending.username || pending.user?.username || "administrator";
-
   return (
     <div className="auth-container">
       <div className="auth-card" style={{ maxWidth: 460 }}>
@@ -160,17 +158,8 @@ function PasskeyAuthForm() {
             <Fingerprint size={28} />
           </div>
 
-          <div style={{ fontSize: 16, fontWeight: 600, color: "#fff", marginBottom: 6 }}>
+          <div style={{ fontSize: 16, fontWeight: 600, color: "#fff" }}>
             Use Your Passkey
-          </div>
-
-          <div style={{ fontSize: 13, color: "var(--muted)", lineHeight: 1.5, marginBottom: 8 }}>
-            A registered passkey was found for{" "}
-            <span style={{ color: "var(--text)", fontWeight: 600 }}>{username}</span>.
-          </div>
-
-          <div style={{ fontSize: 12, color: "var(--muted)", lineHeight: 1.5 }}>
-            Press the continue button to authenticate using your device&apos;s biometric sensor or hardware security key.
           </div>
         </div>
 
@@ -183,19 +172,12 @@ function PasskeyAuthForm() {
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
-            gap: 8,
             padding: "12px 20px",
             fontSize: 14,
             fontWeight: 600,
           }}
         >
-          {submitting ? (
-            "Waiting for device..."
-          ) : (
-            <>
-              Continue <ArrowRight size={16} />
-            </>
-          )}
+          {submitting ? "Waiting for device..." : "Continue"}
         </button>
 
         <div
