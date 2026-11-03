@@ -8,7 +8,7 @@ import (
 )
 
 func TestFileTypesRegistered(t *testing.T) {
-	for _, typ := range []string{"file.list", "file.stat", "file.read", "file.write", "file.mkdir", "file.rename", "file.delete"} {
+	for _, typ := range []string{"file.list", "file.stat", "file.read", "file.write", "file.mkdir", "file.rename", "file.delete", "file.chmod", "file.chown", "file.copy"} {
 		if _, ok := Lookup(typ); !ok {
 			t.Errorf("%s not registered", typ)
 		}
@@ -90,5 +90,36 @@ func TestFileReadDefaultLength(t *testing.T) {
 	_ = json.Unmarshal(req.Params, &p)
 	if p.Length != DefaultReadSize {
 		t.Fatalf("default length %d", p.Length)
+	}
+}
+
+func TestFileChmodChownCopyValidation(t *testing.T) {
+	ok := map[string]string{
+		"file.chmod": `{"path":"/srv/a","mode":"755"}`,
+		"file.chown": `{"path":"/srv/a","owner":"www-data","group":"33"}`,
+		"file.copy":  `{"from":"/srv/a","to":"/srv/b"}`,
+	}
+	for typ, p := range ok {
+		if err := validate(t, typ, p); err != nil {
+			t.Errorf("%s %s rejected: %v", typ, p, err)
+		}
+	}
+	bad := map[string][]string{
+		"file.chmod": {`{"path":"/srv/a","mode":"999"}`, `{"path":"/srv/a","mode":"u+x"}`, `{"path":"/srv/a","mode":"17777"}`, `{"path":"/","mode":"755"}`},
+		"file.chown": {`{"path":"/srv/a"}`, `{"path":"/srv/a","owner":"root;rm"}`, `{"path":"/srv/a","group":"A B"}`},
+		"file.copy":  {`{"from":"/srv/a","to":"/srv/a"}`, `{"from":"/srv/a","to":"/srv/a/b"}`, `{"from":"/srv/a","to":"/"}`, `{"from":"/","to":"/x"}`},
+	}
+	for typ, ps := range bad {
+		for _, p := range ps {
+			if err := validate(t, typ, p); err == nil {
+				t.Errorf("%s %s accepted", typ, p)
+			}
+		}
+	}
+}
+
+func TestParseFileModeNormalises(t *testing.T) {
+	if v, err := ParseFileMode("0644"); err != nil || v != 0o644 {
+		t.Fatalf("got %o %v", v, err)
 	}
 }

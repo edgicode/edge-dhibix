@@ -13,6 +13,8 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -72,6 +74,28 @@ type FileRenameParams struct {
 	Overwrite bool   `json:"overwrite,omitempty"`
 }
 
+// FileChmodParams changes permission bits. Mode is octal ("0644", "755").
+type FileChmodParams struct {
+	Path      string `json:"path"`
+	Mode      string `json:"mode"`
+	Recursive bool   `json:"recursive,omitempty"`
+}
+
+// FileChownParams changes owner and/or group (numeric IDs or names).
+type FileChownParams struct {
+	Path      string `json:"path"`
+	Owner     string `json:"owner,omitempty"`
+	Group     string `json:"group,omitempty"`
+	Recursive bool   `json:"recursive,omitempty"`
+}
+
+// FileCopyParams copies a file or directory tree.
+type FileCopyParams struct {
+	From      string `json:"from"`
+	To        string `json:"to"`
+	Overwrite bool   `json:"overwrite,omitempty"`
+}
+
 // FileDeleteParams deletes a file or directory.
 type FileDeleteParams struct {
 	Path      string `json:"path"`
@@ -94,6 +118,12 @@ func init() {
 			DefaultTimeout: 30 * time.Second, MaxTimeout: 2 * time.Minute, validate: validateFileRename},
 		{Type: "file.delete", Title: "Delete path", Description: "Deletes a file, or a directory when recursive is set.",
 			DefaultTimeout: 60 * time.Second, MaxTimeout: 5 * time.Minute, Destructive: true, validate: validateFileDelete},
+		{Type: "file.chmod", Title: "Change permissions", Description: "Changes the permission bits (octal mode) of a path, optionally recursively.",
+			DefaultTimeout: 60 * time.Second, MaxTimeout: 5 * time.Minute, validate: validateFileChmod},
+		{Type: "file.chown", Title: "Change owner", Description: "Changes the owner and/or group of a path where the agent is permitted to.",
+			DefaultTimeout: 60 * time.Second, MaxTimeout: 5 * time.Minute, validate: validateFileChown},
+		{Type: "file.copy", Title: "Copy", Description: "Copies a file or directory within the allowed file roots.",
+			DefaultTimeout: 2 * time.Minute, MaxTimeout: 10 * time.Minute, validate: validateFileCopy},
 	} {
 		registry[d.Type] = d
 	}
@@ -256,6 +286,81 @@ func validateFileDelete(p json.RawMessage) (json.RawMessage, error) {
 	var err error
 	if in.Path, err = cleanMutable(in.Path); err != nil {
 		return nil, err
+	}
+	return marshal(in)
+}
+
+// ParseFileMode parses an octal permission string (at most 0o7777).
+func ParseFileMode(m string) (uint32, error) {
+	if m == "" || len(m) > 5 || strings.Trim(m, "01234567") != "" {
+		return 0, errors.New("mode must be an octal number such as 0644")
+	}
+	v, err := strconv.ParseUint(m, 8, 32)
+	if err != nil || v > 0o7777 {
+		return 0, errors.New("mode must be between 0000 and 7777")
+	}
+	return uint32(v), nil
+}
+
+var principalRe = regexp.MustCompile(`^[a-z_][a-z0-9_.-]{0,31}\$?$|^[0-9]{1,10}$`)
+
+func validPrincipal(s string) bool { return principalRe.MatchString(s) }
+
+func validateFileChmod(p json.RawMessage) (json.RawMessage, error) {
+	var in FileChmodParams
+	if err := decodeStrict(p, &in); err != nil {
+		return nil, err
+	}
+	var err error
+	if in.Path, err = cleanMutable(in.Path); err != nil {
+		return nil, err
+	}
+	v, err := ParseFileMode(in.Mode)
+	if err != nil {
+		return nil, err
+	}
+	in.Mode = fmt.Sprintf("%04o", v)
+	return marshal(in)
+}
+
+func validateFileChown(p json.RawMessage) (json.RawMessage, error) {
+	var in FileChownParams
+	if err := decodeStrict(p, &in); err != nil {
+		return nil, err
+	}
+	var err error
+	if in.Path, err = cleanMutable(in.Path); err != nil {
+		return nil, err
+	}
+	if in.Owner == "" && in.Group == "" {
+		return nil, errors.New("owner or group is required")
+	}
+	if in.Owner != "" && !validPrincipal(in.Owner) {
+		return nil, errors.New("owner must be a user name or numeric uid")
+	}
+	if in.Group != "" && !validPrincipal(in.Group) {
+		return nil, errors.New("group must be a group name or numeric gid")
+	}
+	return marshal(in)
+}
+
+func validateFileCopy(p json.RawMessage) (json.RawMessage, error) {
+	var in FileCopyParams
+	if err := decodeStrict(p, &in); err != nil {
+		return nil, err
+	}
+	var err error
+	if in.From, err = CleanFilePath(in.From); err != nil {
+		return nil, fmt.Errorf("from: %v", err)
+	}
+	if in.To, err = cleanMutable(in.To); err != nil {
+		return nil, fmt.Errorf("to: %v", err)
+	}
+	if in.From == in.To {
+		return nil, errors.New("from and to are the same path")
+	}
+	if in.From == "/" || strings.HasPrefix(in.To, in.From+"/") {
+		return nil, errors.New("cannot copy a directory into itself")
 	}
 	return marshal(in)
 }
