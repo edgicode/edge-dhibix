@@ -1,57 +1,42 @@
 "use client";
 
-import React, { use, useEffect, useState } from "react";
+import React, { use } from "react";
 import { Shell } from "../../../../components/shell";
-import { api, Server, LatestMetrics, formatBytes, formatBitsPerSec } from "../../../../lib/api";
+import { LatestMetrics, formatBytes, formatBitsPerSec } from "../../../../lib/api";
+import { useLiveMetrics } from "../../../../lib/use-live-metrics";
+import { FreshnessBanner, LiveNote } from "../../../../components/live-indicator";
 import { StatusPill } from "../../../../components/telemetry";
 import Link from "next/link";
-import { RefreshCw, AlertCircle } from "lucide-react";
+import { RefreshCw, AlertCircle, Activity } from "lucide-react";
 
 export default function ServerOverview({ params }: { params: Promise<{ serverId: string }> }) {
   const { serverId } = use(params);
-  const [s, setServer] = useState<Server | null>(null);
-  const [metrics, setMetrics] = useState<LatestMetrics | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-
-  const loadServer = async () => {
-    setLoading(true);
-    setError("");
-    try {
-      const serverData = await api<Server>(`/servers/${serverId}`);
-      setServer(serverData);
-      try {
-        const m = await api<LatestMetrics>(`/servers/${serverId}/metrics/latest`);
-        setMetrics(m);
-      } catch {}
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Unable to load server");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    loadServer();
-  }, [serverId]);
+  const live = useLiveMetrics(serverId);
+  const { server: s, metrics, loading, error } = live;
 
   return (
     <Shell>
       <main className="content">
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, gap: 8, flexWrap: "wrap" }}>
           <Link href="/dashboard" className="muted">
             ← All servers
           </Link>
-          <button
-            type="button"
-            className="btn secondary touch"
-            onClick={loadServer}
-            disabled={loading}
-            title="Refresh server metrics"
-          >
-            <RefreshCw size={13} className={loading ? "spin" : ""} style={{ marginRight: 5 }} />
-            Refresh
-          </button>
+          <div style={{ display: "flex", gap: 8 }}>
+            <Link href={`/servers/${serverId}/monitoring`} className="btn secondary touch">
+              <Activity size={13} style={{ marginRight: 5 }} />
+              Charts
+            </Link>
+            <button
+              type="button"
+              className="btn secondary touch"
+              onClick={live.refresh}
+              disabled={loading}
+              title="Refresh server metrics"
+            >
+              <RefreshCw size={13} className={loading ? "spin" : ""} style={{ marginRight: 5 }} />
+              Refresh
+            </button>
+          </div>
         </div>
 
         {error ? (
@@ -72,9 +57,11 @@ export default function ServerOverview({ params }: { params: Promise<{ serverId:
                   </p>
                 </div>
                 <div className="page-header-actions">
-                  <StatusPill status={s.status} />
+                  <StatusPill status={live.status} />
                 </div>
               </div>
+
+              <FreshnessBanner live={live} />
 
               <section className="grid metric-grid" style={{ marginTop: 24 }}>
                 {metricCards(metrics).map(([k, v, sub]) => (
@@ -92,12 +79,7 @@ export default function ServerOverview({ params }: { params: Promise<{ serverId:
                 ))}
               </section>
 
-              {metrics?.collected_at && (
-                <p className="muted" style={{ fontSize: 12, marginTop: 12 }}>
-                  Collected {new Date(metrics.collected_at).toLocaleString()}
-                  {metrics.stale ? " · data is stale" : ""}
-                </p>
-              )}
+              <LiveNote live={live} />
 
               <p className="muted" style={{ fontSize: 12, marginTop: 24 }}>
                 Last agent contact:{" "}
