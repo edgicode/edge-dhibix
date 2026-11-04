@@ -14,7 +14,8 @@ import { Token, archiveStem, imageMime, isArchiveName, langFor, tokenize } from 
 
 // Secondary shortcuts (mirrors the agent's default FILE_ROOTS). The agent's
 // reported roots take precedence. "/" is the real filesystem root, not one of these.
-const QUICK_ROOTS = ["/srv", "/var/www", "/opt", "/home", "/etc", "/var/log", "/tmp"];
+const REMOVED_SHORTCUTS = new Set(["/", "/srv", "/var/www", "/opt", "/home", "/etc", "/var/log"]);
+const QUICK_ROOTS = ["/tmp"];
 const DOWNLOAD_LIMIT = 1 << 20; // 16 sequential 64 KiB reads
 const TEXT_EXT = /\.(txt|md|conf|cfg|ini|env|ya?ml|json|toml|xml|html?|css|scss|js|mjs|cjs|ts|tsx|jsx|php|py|rb|go|rs|java|c|h|cpp|sh|bash|zsh|sql|log|csv|service|socket|timer|lock|gitignore|htaccess)$/i;
 const CODE_EXT = /\.(js|mjs|cjs|ts|tsx|jsx|php|py|rb|go|rs|java|c|h|cpp|sh|bash|sql|json|ya?ml|toml|html?|css)$/i;
@@ -158,7 +159,8 @@ export function FileManager({ serverId }: { serverId: string }) {
     const parts = path.split("/").filter(Boolean);
     return parts.map((name, i) => ({ name, path: "/" + parts.slice(0, i + 1).join("/") }));
   }, [path]);
-  const roots = listing?.roots?.length ? listing.roots : QUICK_ROOTS;
+  const rawRoots = listing?.roots?.length ? listing.roots : QUICK_ROOTS;
+  const roots = rawRoots.filter((r) => !REMOVED_SHORTCUTS.has(r));
 
   async function download(e: FileEntry) {
     if (e.size > DOWNLOAD_LIMIT) { setError(`Downloads are limited to ${formatBytes(DOWNLOAD_LIMIT)} through the agent channel.`); return; }
@@ -212,17 +214,16 @@ export function FileManager({ serverId }: { serverId: string }) {
 
   return (
     <div className="fm-layout">
-      <nav className="card fm-roots" aria-label="Quick access">
-        <span className="muted fm-label">Quick access</span>
-        <button type="button" className={`fm-root${path === "/" ? " active" : ""}`} onClick={() => go("/")} title="Filesystem root">
-          <HardDrive size={14} /> /
-        </button>
-        {roots.map((r) => (
-          <button key={r} type="button" className={`fm-root${path === r || path.startsWith(r + "/") ? " active" : ""}`} onClick={() => go(r)}>
-            <Folder size={14} /> {r}
-          </button>
-        ))}
-      </nav>
+      {roots.length > 0 && (
+        <nav className="card fm-roots" aria-label="Quick access">
+          <span className="muted fm-label">Quick access</span>
+          {roots.map((r) => (
+            <button key={r} type="button" className={`fm-root${path === r || path.startsWith(r + "/") ? " active" : ""}`} onClick={() => go(r)}>
+              <Folder size={14} /> {r}
+            </button>
+          ))}
+        </nav>
+      )}
 
       <div className="card fm-card">
         <form className="fm-address" onSubmit={submitPath}>

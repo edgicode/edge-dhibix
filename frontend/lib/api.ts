@@ -42,7 +42,7 @@ export async function api<T>(path:string, init?:RequestInit):Promise<T> {
   return res.json();
 }
 
-export type SystemUser = {
+export type AdminUser = {
   id: string;
   username: string;
   email: string;
@@ -63,9 +63,9 @@ export type CreateUserPayload = {
   must_change_password?: boolean;
 };
 
-export const listUsers = () => api<SystemUser[]>("/users");
+export const listUsers = () => api<AdminUser[]>("/users");
 export const createUser = (u: CreateUserPayload) =>
-  api<SystemUser>("/users", { method: "POST", body: JSON.stringify(u) });
+  api<AdminUser>("/users", { method: "POST", body: JSON.stringify(u) });
 export type UpdateUserPayload = {
   username?: string;
   email?: string;
@@ -76,9 +76,9 @@ export type UpdateUserPayload = {
   must_change_password?: boolean;
 };
 
-export const getUser = (id: string) => api<SystemUser>("/users/" + encodeURIComponent(id));
+export const getUser = (id: string) => api<AdminUser>("/users/" + encodeURIComponent(id));
 export const updateUser = (id: string, u: UpdateUserPayload) =>
-  api<SystemUser>("/users/" + encodeURIComponent(id), {
+  api<AdminUser>("/users/" + encodeURIComponent(id), {
     method: "PUT",
     body: JSON.stringify(u),
   });
