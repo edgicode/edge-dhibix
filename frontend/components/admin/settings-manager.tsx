@@ -5,6 +5,8 @@
 
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { Key } from "lucide-react";
 import {
   RebootEvent, SERVER_RESTRICTIONS, ServerSettings, cancelPower, deleteServer, disconnectAgent, fetchPowerEvents, fetchServerSettings, isActivePower,
   requestPower, restartAgent, updateServerSettings,
@@ -124,8 +126,17 @@ export function SettingsManager({ serverId }: { serverId: string }) {
       )}
 
       <div className="card" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 12, marginBottom: 14 }}>
-        <div><h2 style={{ fontSize: 16, margin: 0 }}>Agent</h2><p className="muted" style={{ margin: "4px 0 0", fontSize: 13 }}>Rotate the agent token or restart the agent process.</p></div>
+        <div>
+          <h2 style={{ fontSize: 16, margin: 0 }}>Agent</h2>
+          <p className="muted" style={{ margin: "4px 0 0", fontSize: 13 }}>
+            Agent enrollment tokens and credentials are also managed in <Link href={`/servers/${encodeURIComponent(serverId)}/settings/agent`} style={{ color: "#6ea8fe", textDecoration: "underline" }}>Agent settings</Link>.
+          </p>
+        </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <Link href={`/servers/${encodeURIComponent(serverId)}/settings/agent`} className="btn secondary" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <Key size={14} />
+            <span>Agent token page</span>
+          </Link>
           <AgentTokenButton serverId={serverId} serverName={form?.name || "Server"} />
           <button type="button" className="btn secondary" onClick={() => setConfirm({
             title: "Restart agent?", body: <p style={{ margin: 0 }}>Monitoring pauses briefly while the agent restarts.</p>, confirmLabel: "Restart agent",
