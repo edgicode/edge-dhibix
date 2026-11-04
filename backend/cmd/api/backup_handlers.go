@@ -411,6 +411,10 @@ func (a *API) savePolicy(w http.ResponseWriter, r *http.Request) {
 	}
 	vp := backups.Policy{Name: in.Name, Kind: in.Kind, IncludePaths: in.IncludePaths, ExcludePaths: in.ExcludePaths, Targets: in.Targets,
 		Schedule: in.Schedule, ScheduleTime: in.ScheduleTime, Timezone: in.Timezone, WindowMinutes: in.WindowMinutes, Retention: in.Retention, DestinationIDs: dst}
+	if len(srv) == 0 && len(grp) == 0 {
+		writeError(w, 422, "select at least one server or server group")
+		return
+	}
 	if err := vp.Validate(); err != nil {
 		writeError(w, 422, err.Error())
 		return
@@ -1048,8 +1052,13 @@ func (a *API) enforceRetention(ctx context.Context, ps []store.BackupPolicy) {
 					snaps = append(snaps, rp.SnapshotID)
 				}
 			}
-			if len(snaps) == 0 || len(snaps) > 500 {
+			if len(snaps) == 0 {
 				continue
+			}
+			// The agent accepts at most 500 snapshots per forget; expire the
+			// oldest batch now and the rest on the next retention pass.
+			if len(snaps) > 500 {
+				ids, snaps = ids[:500], snaps[:500]
 			}
 			op, err := a.queueBackupOp(ctx, grp[0].ServerID, "backup.forget", operations.BackupForgetParams{DestinationID: grp[0].DestinationID, SnapshotIDs: snaps, Prune: true}, "retention:"+p.Name, "")
 			if err != nil {

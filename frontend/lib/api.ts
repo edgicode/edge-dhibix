@@ -556,3 +556,52 @@ export const maint = {
   removeGroup: (id:string) => api(`/server-groups/${id}`, { method:"DELETE" }),
   forServer: (id:string) => api<{in_maintenance:boolean; active:MaintenanceRun[]; upcoming:{window_id:string;title:string;next:Occurrence}[]; history:MaintenanceRun[]}>(`/servers/${id}/maintenance`),
 };
+
+// ---------------------------------------------------------------- Phase 7: backups
+export type BackupDestKind = "s3"|"r2"|"b2"|"gcs"|"sftp"|"rest";
+export type BackupDestConfig = { endpoint?:string; bucket?:string; prefix?:string; region?:string; host?:string; port?:number; user?:string; path?:string; url?:string; account_id?:string };
+export type BackupDestSecrets = { access_key_id?:string; secret_access_key?:string; b2_account_id?:string; b2_account_key?:string; google_project_id?:string;
+  google_credentials_json?:string; sftp_private_key?:string; sftp_known_hosts?:string; rest_user?:string; rest_password?:string };
+export type BackupDestination = { id:string; name:string; kind:BackupDestKind; config:BackupDestConfig; has_credentials:boolean; is_default:boolean; object_lock:boolean;
+  status:string; last_tested_at?:string; last_error:string; used_bytes:number; created_by:string; created_at:string; updated_at:string; secrets_set:Record<string,boolean> };
+export type BackupPolicy = { id:string; name:string; description:string; kind:string; server_ids:string[]; group_ids:string[]; destination_ids:string[];
+  include_paths:string[]; exclude_paths:string[]; targets:string[]; schedule:string; schedule_time:string; timezone:string; window_minutes:number;
+  max_concurrent:number; max_retries:number; retry_delay_minutes:number; bandwidth_kbps:number; priority:number;
+  keep_last:number; keep_hourly:number; keep_daily:number; keep_weekly:number; keep_monthly:number; keep_yearly:number;
+  verify_after:boolean; notify_on_failure:boolean; enabled:boolean; last_scheduled_at?:string; next_run?:string; created_at:string; updated_at:string };
+export type BackupPolicyInput = { name:string; description:string; kind:string; server_ids:string[]; group_ids:string[]; destination_ids:string[];
+  include_paths:string[]; exclude_paths:string[]; targets:string[]; schedule:string; schedule_time:string; timezone:string; window_minutes:number;
+  max_concurrent:number; max_retries:number; retry_delay_minutes:number; bandwidth_kbps:number; priority:number;
+  last:number; hourly:number; daily:number; weekly:number; monthly:number; yearly:number; verify_after:boolean; notify_on_failure:boolean; enabled:boolean };
+export type BackupJob = { id:string; policy_id?:string; server_id:string; destination_id:string; kind:string; trigger:string; status:string; priority:number; attempt:number;
+  retry_after?:string; operation_id?:string; verify_operation_id?:string; progress:number; message:string; error:string; snapshot_id:string;
+  files_new:number; files_total:number; bytes_added:number; bytes_processed:number; requested_by:string; created_at:string; started_at?:string; finished_at?:string };
+export type RecoveryPoint = { id:string; job_id?:string; policy_id?:string; server_id:string; destination_id:string; snapshot_id:string; kind:string; paths:string[];
+  size_bytes:number; added_bytes:number; file_count:number; verification:"unverified"|"integrity_ok"|"restore_tested"|"failed"; verified_at?:string;
+  locked:boolean; lock_reason:string; locked_by:string; status:string; created_at:string };
+export type BackupNotification = { id:string; job_id?:string; server_id?:string; kind:string; title:string; message:string; created_at:string; read_at?:string };
+export type BackupStats = { destinations:number; policies:number; recovery_points:number; stored_bytes:number; running:number; failed_24h:number; succeeded_24h:number; last_success_at?:string };
+const bq = (q:Record<string,string|undefined>) => { const u = new URLSearchParams(); for (const [k,v] of Object.entries(q)) if (v) u.set(k,v); const s = u.toString(); return s ? `?${s}` : ""; };
+export const backup = {
+  kinds: () => api<{kinds:Record<string,string>; encryption_configured:boolean}>("/backups/kinds"),
+  stats: (serverId?:string) => api<{stats:BackupStats; next_scheduled?:string}>(`/backups/stats${bq({ server_id: serverId })}`),
+  destinations: () => api<{destinations:BackupDestination[]}>("/backups/destinations"),
+  saveDestination: (d:{name:string; kind:BackupDestKind; config:BackupDestConfig; secrets:BackupDestSecrets; is_default:boolean; object_lock:boolean}, id?:string) =>
+    api<BackupDestination>(id ? `/backups/destinations/${id}` : "/backups/destinations", { method: id ? "PUT" : "POST", body: JSON.stringify(d) }),
+  removeDestination: (id:string) => api(`/backups/destinations/${id}`, { method:"DELETE" }),
+  testDestination: (id:string, serverId:string) => api<{operation:Operation}>(`/backups/destinations/${id}/test`, j({ server_id: serverId })),
+  policies: () => api<{policies:BackupPolicy[]}>("/backups/policies"),
+  savePolicy: (p:BackupPolicyInput, id?:string) => api<BackupPolicy>(id ? `/backups/policies/${id}` : "/backups/policies", { method: id ? "PUT" : "POST", body: JSON.stringify(p) }),
+  removePolicy: (id:string) => api(`/backups/policies/${id}`, { method:"DELETE" }),
+  runPolicy: (id:string, serverId?:string) => api<{jobs:BackupJob[]}>(`/backups/policies/${id}/run`, j(serverId ? { server_id: serverId } : {})),
+  jobs: (q:{server_id?:string; policy_id?:string; status?:string; limit?:string} = {}) => api<{jobs:BackupJob[]}>(`/backups/jobs${bq(q)}`),
+  job: (id:string) => api<{job:BackupJob; operation?:Operation; verify_operation?:Operation}>(`/backups/jobs/${id}`),
+  cancelJob: (id:string) => api(`/backups/jobs/${id}/cancel`, j({})),
+  recoveryPoints: (q:{server_id?:string; destination_id?:string; policy_id?:string; limit?:string} = {}) => api<{recovery_points:RecoveryPoint[]}>(`/backups/recovery-points${bq(q)}`),
+  lock: (id:string, locked:boolean, reason = "") => api<RecoveryPoint>(`/backups/recovery-points/${id}/lock`, j({ locked, reason })),
+  verify: (id:string) => api<{operation:Operation}>(`/backups/recovery-points/${id}/verify`, j({})),
+  retentionPreview: (policyId:string) => api<{keep:Record<string,string>; delete:string[]}>(`/backups/retention-preview?policy_id=${policyId}`),
+  notifications: () => api<{notifications:BackupNotification[]}>("/backups/notifications"),
+  markRead: () => api("/backups/notifications/read", j({})),
+  forServer: (id:string) => api<{stats:BackupStats; jobs:BackupJob[]; recovery_points:RecoveryPoint[]; policies:BackupPolicy[]; next_scheduled?:string}>(`/servers/${id}/backups`),
+};

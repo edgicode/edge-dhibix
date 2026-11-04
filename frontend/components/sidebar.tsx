@@ -16,6 +16,7 @@ const globalItems: NavItem[] = [
   { label: "Monitoring", href: "/monitoring", icon: Activity },
   { label: "Alerts", href: "/alerts", icon: AlertTriangle },
   { label: "Maintenance", href: "/maintenance", icon: Wrench },
+  { label: "Backups", href: "/backups", icon: DatabaseBackup },
   { label: "Activity", href: "/activity", icon: ScrollText },
   { label: "Users", href: "/users", icon: Users },
   { label: "Settings", href: "/settings", icon: Settings },
