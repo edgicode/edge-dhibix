@@ -722,21 +722,35 @@ func (a *API) agentBackupCredentials(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	destID := in.DestinationID
+	// repoServer is the server whose repository is opened. For cross-server
+	// restores it is the source server, not the requesting (target) agent.
+	repoServer := serverID
 	if in.JobID != "" {
-		j, err := a.store.GetBackupJob(ctx, in.JobID)
-		if err != nil || j.ServerID != serverID || (j.Status != "running" && j.Status != "verifying") {
-			writeError(w, 403, "no running backup job for this server")
+		if j, err := a.store.GetBackupJob(ctx, in.JobID); err == nil {
+			if j.ServerID != serverID || (j.Status != "running" && j.Status != "verifying") {
+				writeError(w, 403, "no running backup job for this server")
+				return
+			}
+			destID = j.DestinationID
+		} else if rj, err := a.store.GetRestoreJob(ctx, in.JobID); err == nil {
+			if rj.TargetServerID != serverID || rj.Status != "running" {
+				writeError(w, 403, "no running restore job for this server")
+				return
+			}
+			destID, repoServer = rj.DestinationID, rj.SourceServerID
+		} else {
+			writeError(w, 403, "no running job for this server")
 			return
 		}
-		destID = j.DestinationID
 	} else {
 		var n int
-		err := a.store.DB.QueryRowContext(ctx, `SELECT count(*) FROM operation_jobs WHERE server_id=$1 AND type LIKE 'backup.%'
+		err := a.store.DB.QueryRowContext(ctx, `SELECT count(*) FROM operation_jobs WHERE server_id=$1 AND (type LIKE 'backup.%' OR type LIKE 'restore.%')
 AND status IN ('pending','running') AND params->>'destination_id'=$2`, serverID, destID).Scan(&n)
 		if err != nil || n == 0 {
-			writeError(w, 403, "no running backup operation for this destination")
+			writeError(w, 403, "no running backup or restore operation for this destination")
 			return
 		}
+		// Restore tests run on the source server; preflights carry the job id.
 	}
 	d, err := a.store.GetDestination(ctx, destID)
 	if err != nil {
@@ -766,7 +780,7 @@ AND status IN ('pending','running') AND params->>'destination_id'=$2`, serverID,
 	_ = json.Unmarshal(d.Config, &cfg)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, map[string]any{
-		"repository": backups.Repository(d.Kind, cfg, serverID), "password": string(pw), "env": backups.Env(d.Kind, cfg, sec),
+		"repository": backups.Repository(d.Kind, cfg, repoServer), "password": string(pw), "env": backups.Env(d.Kind, cfg, sec),
 		"google_credentials_json": sec.GoogleCredsJSON, "sftp_private_key": sec.SFTPPrivateKey, "sftp_known_hosts": sec.SFTPKnownHosts,
 		"host_tag": serverID,
 	})
