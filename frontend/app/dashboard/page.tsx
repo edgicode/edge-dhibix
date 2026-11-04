@@ -103,6 +103,7 @@ export default function Dashboard() {
                 <thead>
                   <tr>
                     <th>Server</th>
+                    <th>ID</th>
                     <th>Type</th>
                     <th>Host</th>
                     <th>OS</th>
@@ -113,11 +114,13 @@ export default function Dashboard() {
                 <tbody>
                   {servers.map((s) => (
                     <tr key={s.id}>
-                      <td data-label="server">
+                      <td data-label="Server">
                         <strong className="wrap-anywhere">{s.name}</strong>
-                        <div className="muted wrap-anywhere" style={{ fontSize: 11 }}>
-                          id: {s.id}
-                        </div>
+                      </td>
+                      <td data-label="ID">
+                        <span className="mono wrap-anywhere" style={{ fontSize: 12 }}>
+                          {s.id}
+                        </span>
                       </td>
                       <td data-label="Type">{s.kind}</td>
                       <td data-label="Host" className="wrap-anywhere">
