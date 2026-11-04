@@ -4,11 +4,11 @@ import React, { useCallback, useEffect, useState } from "react";
 import { ServerCapabilities, createOperation, fetchServerCapabilities } from "../lib/api";
 import { RefreshCw, Play } from "lucide-react";
 
-function list(items?: string[]): string {
+function list(items?: string[] | null): string {
   return items && items.length ? items.join(", ") : "None reported";
 }
 
-function when(iso?: string): string {
+function when(iso?: string | null): string {
   if (!iso) return "Never";
   const d = new Date(iso);
   return isNaN(d.getTime()) ? "Unknown" : d.toLocaleString();
