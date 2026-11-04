@@ -85,6 +85,7 @@ export default function UsersPage() {
               <thead>
                 <tr>
                   <th>Administrator</th>
+                  <th>Name</th>
                   <th>Username</th>
                   <th>Work Email</th>
                   <th>Role</th>
@@ -96,12 +97,14 @@ export default function UsersPage() {
                 {users.map((u) => (
                   <tr key={u.id}>
                     <td data-label="Administrator">
-                      <strong>
-                        {u.given_name} {u.surname}
-                      </strong>
-                      <div className="muted wrap-anywhere" style={{ fontSize: 11 }}>
+                      <span className="mono wrap-anywhere" style={{ fontSize: 12 }}>
                         {u.id}
-                      </div>
+                      </span>
+                    </td>
+                    <td data-label="Name">
+                      <strong>
+                        {u.given_name || u.surname ? `${u.given_name} ${u.surname}`.trim() : "—"}
+                      </strong>
                     </td>
                     <td data-label="Username">
                       <span className="mono">@{u.username}</span>
@@ -176,7 +179,7 @@ export default function UsersPage() {
                 ))}
                 {users.length === 0 && !loading && !error && (
                   <tr>
-                    <td colSpan={6} className="muted" style={{ textAlign: "center", padding: 24 }}>
+                    <td colSpan={7} className="muted" style={{ textAlign: "center", padding: 24 }}>
                       No administrators recorded.
                     </td>
                   </tr>
