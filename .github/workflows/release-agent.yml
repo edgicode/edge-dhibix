@@ -1,0 +1,82 @@
+name: Release Edgicode Agent
+
+on:
+  push:
+    tags:
+      - 'v*'
+      - 'agent-v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version tag (e.g. v0.5.1)'
+        required: true
+        default: 'v0.5.1'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build & Publish Agent Binaries
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache-dependency-path: agent/go.sum
+
+      - name: Determine Version
+        id: vars
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.version }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "clean_version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Build Static Binaries
+        working-directory: agent
+        env:
+          CGO_ENABLED: '0'
+          VERSION: ${{ steps.vars.outputs.clean_version }}
+        run: |
+          mkdir -p ../dist
+
+          echo "Building linux/amd64..."
+          GOOS=linux GOARCH=amd64 go build \
+            -trimpath \
+            -ldflags="-s -w -X main.Version=${VERSION}" \
+            -o ../dist/edgicode-agent-linux-amd64 \
+            ./cmd/agent
+
+          echo "Building linux/arm64..."
+          GOOS=linux GOARCH=arm64 go build \
+            -trimpath \
+            -ldflags="-s -w -X main.Version=${VERSION}" \
+            -o ../dist/edgicode-agent-linux-arm64 \
+            ./cmd/agent
+
+      - name: Generate Checksums
+        working-directory: dist
+        run: |
+          sha256sum edgicode-agent-linux-amd64 edgicode-agent-linux-arm64 > checksums.txt
+          cat checksums.txt
+
+      - name: Publish GitHub Release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.vars.outputs.tag }}
+        run: |
+          gh release create "${TAG}" \
+            dist/edgicode-agent-linux-amd64 \
+            dist/edgicode-agent-linux-arm64 \
+            dist/checksums.txt \
+            --title "Agent Release ${TAG}" \
+            --generate-notes
