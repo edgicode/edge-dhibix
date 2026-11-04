@@ -1,39 +1,12 @@
-"use client";
-
-import React, { use, useEffect, useState } from "react";
 import { ModulePage } from "../../../../components/module-page";
-import { AgentTokenButton } from "../../../../components/agent-token-button";
-import { api, Server } from "../../../../lib/api";
+import { SettingsManager } from "../../../../components/admin/settings-manager";
 
-export default function Page({ params }: { params: Promise<{ serverId: string }> }) {
-  const { serverId } = use(params);
-  const [s, setServer] = useState<Server | null>(null);
-
-  useEffect(() => {
-    api<Server>(`/servers/${serverId}`)
-      .then((data) => setServer(data))
-      .catch(() => {});
-  }, [serverId]);
-
-  const serverName = s?.name || "Server";
-
+// Server settings, agent controls and verified reboot/shutdown.
+export default async function Page({ params }: { params: Promise<{ serverId: string }> }) {
+  const { serverId } = await params;
   return (
-    <ModulePage serverId={serverId} title="Settings">
-      <div
-        className="card"
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          flexWrap: "wrap",
-          gap: 16,
-        }}
-      >
-        <div>
-          <h2 style={{ fontSize: 18, margin: 0 }}>Agent token</h2>
-        </div>
-        <AgentTokenButton serverId={serverId} serverName={serverName} />
-      </div>
+    <ModulePage serverId={serverId} title="settings">
+      <SettingsManager serverId={serverId} />
     </ModulePage>
   );
 }

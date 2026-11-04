@@ -3,7 +3,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   Activity, AlertTriangle, ArrowLeft, Boxes, Container, DatabaseBackup, FolderOpen, Gauge, HardDrive,
-  HeartPulse, LayoutDashboard, ListTree, Network, ScrollText, Server, Settings, ShieldCheck, SquareTerminal, Users, Cog,
+  HeartPulse, LayoutDashboard, ListTree, Network, ScrollText, Server, Settings, ShieldCheck, SquareTerminal, Users, Cog, Package,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
@@ -32,6 +32,7 @@ const serverSections: { slug: string; label: string; title: string; icon: Lucide
   { slug: "services", label: "Services", title: "Its system services", icon: Cog },
   { slug: "docker", label: "Docker", title: "Its Docker resources", icon: Container },
   { slug: "logs", label: "Logs", title: "Its logs", icon: ScrollText },
+  { slug: "packages", label: "Packages", title: "Its packages and updates", icon: Package },
   { slug: "security", label: "Security", title: "Its security configuration", icon: ShieldCheck },
   { slug: "monitoring", label: "Monitoring", title: "Its individual metrics", icon: Gauge },
   { slug: "backups", label: "Backups", title: "Its backups", icon: DatabaseBackup },
