@@ -5,18 +5,14 @@
 
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import Link from "next/link";
-import { Key } from "lucide-react";
 import {
   RebootEvent, SERVER_RESTRICTIONS, ServerSettings, cancelPower, deleteServer, disconnectAgent, fetchPowerEvents, fetchServerSettings, isActivePower,
-  requestPower, restartAgent, updateServerSettings,
+  requestPower, updateServerSettings,
 } from "../../lib/api";
-import { AgentTokenButton } from "../agent-token-button";
 import { ConfirmDialog, ConfirmSpec, ErrorBanner, Modal, NoticeBanner, errMsg, pillFor, useAgentData } from "./admin-ui";
 
 const eventTone = (s: string) => (s === "completed" ? "ok" : s === "failed" || s === "timed_out" ? "bad" : isActivePower(s) ? "warn" : "idle");
 const split = (s: string) => s.split(/[\s,]+/).map((t) => t.trim()).filter(Boolean);
-const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 export function SettingsManager({ serverId }: { serverId: string }) {
   const settings = useAgentData(() => fetchServerSettings(serverId), [serverId]);
@@ -125,25 +121,6 @@ export function SettingsManager({ serverId }: { serverId: string }) {
         </form>
       )}
 
-      <div className="card" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 12, marginBottom: 14 }}>
-        <div>
-          <h2 style={{ fontSize: 16, margin: 0 }}>Agent</h2>
-          <p className="muted" style={{ margin: "4px 0 0", fontSize: 13 }}>
-            Agent enrollment tokens and credentials are also managed in <Link href={`/servers/${encodeURIComponent(serverId)}/settings/agent`} style={{ color: "#6ea8fe", textDecoration: "underline" }}>Agent settings</Link>.
-          </p>
-        </div>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          <Link href={`/servers/${encodeURIComponent(serverId)}/settings/agent`} className="btn secondary" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-            <Key size={14} />
-            <span>Agent token page</span>
-          </Link>
-          <AgentTokenButton serverId={serverId} serverName={form?.name || "Server"} />
-          <button type="button" className="btn secondary" onClick={() => setConfirm({
-            title: "Restart agent?", body: <p style={{ margin: 0 }}>Monitoring pauses briefly while the agent restarts.</p>, confirmLabel: "Restart agent",
-            run: async () => { await restartAgent(serverId); return "Agent restart requested."; },
-          })}>Restart agent</button>
-        </div>
-      </div>
 
       <div className="card" style={{ marginBottom: 14 }}>
         <h2 style={{ fontSize: 16, margin: "0 0 4px" }}>Power history</h2>
@@ -165,8 +142,7 @@ export function SettingsManager({ serverId }: { serverId: string }) {
       </div>
 
       <div className="card" style={{ borderColor: "#5a2a30" }}>
-        <h2 style={{ fontSize: 16, margin: "0 0 4px" }}>Danger zone</h2>
-        <p className="muted" style={{ margin: "0 0 12px", fontSize: 13 }}>These actions interrupt the server. Scheduled times use the server clock; your browser time zone is {tz}.</p>
+        <h2 style={{ fontSize: 16, margin: "0 0 12px" }}>Danger zone</h2>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <button type="button" className="btn danger" disabled={!!active} onClick={() => setPowerDlg("reboot")}>Reboot…</button>
           <button type="button" className="btn danger" disabled={!!active} onClick={() => setPowerDlg("shutdown")}>Shut down…</button>
