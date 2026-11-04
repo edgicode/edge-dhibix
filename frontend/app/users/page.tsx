@@ -156,6 +156,8 @@ export default function UsersPage() {
               <tbody>
                 {users.map((u) => {
                   const self = isSelf(u);
+                  const protectedUser = isProtectedUser(u.id);
+                  const canEdit = !protectedUser || self;
                   return (
                     <tr key={u.id}>
                       <td data-label="Administrator">
@@ -176,7 +178,7 @@ export default function UsersPage() {
                                 alignItems: "center",
                                 gap: 3,
                               }}
-                              title="Protected system user (cannot be deleted)"
+                              title="Protected system user (cannot be deleted; only editable by this user)"
                             >
                               <Shield size={10} />
                               Protected
@@ -260,28 +262,49 @@ export default function UsersPage() {
                       </td>
                       <td data-label="Actions" style={{ textAlign: "right" }}>
                         <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                          <Link
-                            href={`/users/${u.id}/edit`}
-                            className="btn secondary touch"
-                            title={`Edit @${u.username}`}
-                            style={{
-                              padding: "4px 9px",
-                              fontSize: 12,
-                              display: "inline-flex",
-                              alignItems: "center",
-                              gap: 4,
-                            }}
-                          >
-                            <Pencil size={13} />
-                            Edit
-                          </Link>
+                          {canEdit ? (
+                            <Link
+                              href={`/users/${u.id}/edit`}
+                              className="btn secondary touch"
+                              title={`Edit @${u.username}`}
+                              style={{
+                                padding: "4px 9px",
+                                fontSize: 12,
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: 4,
+                              }}
+                            >
+                              <Pencil size={13} />
+                              Edit
+                            </Link>
+                          ) : (
+                            <button
+                              type="button"
+                              className="btn secondary touch"
+                              disabled
+                              title="This protected user can only be edited by themselves"
+                              style={{
+                                padding: "4px 9px",
+                                fontSize: 12,
+                                opacity: 0.35,
+                                cursor: "not-allowed",
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: 4,
+                              }}
+                            >
+                              <Pencil size={13} />
+                              Edit
+                            </button>
+                          )}
                           <button
                             type="button"
                             className="btn secondary touch"
                             onClick={() => promptDelete(u)}
-                            disabled={self || isProtectedUser(u.id)}
+                            disabled={self || protectedUser}
                             title={
-                              isProtectedUser(u.id)
+                              protectedUser
                                 ? "This protected user can never be deleted"
                                 : self
                                 ? "You cannot delete your own account"
@@ -290,10 +313,10 @@ export default function UsersPage() {
                             style={{
                               padding: "4px 9px",
                               fontSize: 12,
-                              color: self || isProtectedUser(u.id) ? undefined : "#ff7b89",
-                              borderColor: self || isProtectedUser(u.id) ? undefined : "#571c24",
-                              opacity: self || isProtectedUser(u.id) ? 0.35 : 1,
-                              cursor: self || isProtectedUser(u.id) ? "not-allowed" : "pointer",
+                              color: self || protectedUser ? undefined : "#ff7b89",
+                              borderColor: self || protectedUser ? undefined : "#571c24",
+                              opacity: self || protectedUser ? 0.35 : 1,
+                              cursor: self || protectedUser ? "not-allowed" : "pointer",
                               display: "inline-flex",
                               alignItems: "center",
                               gap: 4,

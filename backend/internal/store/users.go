@@ -227,7 +227,7 @@ func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
 	return out, rows.Err()
 }
 
-// ProtectedUserID defines the immutable root system account that can never be deleted.
+// ProtectedUserID defines the immutable root system account that can never be deleted and can only be edited by themselves.
 const ProtectedUserID = "149f8e7c-1325-48b5-92b2-a633e63593ff"
 
 // UpdateUser updates an existing user record.

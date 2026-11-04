@@ -4,7 +4,8 @@ import React, { use, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Shell } from "../../../../components/shell";
-import { getUser, updateUser, SystemUser } from "../../../../lib/api";
+import { useAuth } from "../../../../components/auth-guard";
+import { getUser, updateUser } from "../../../../lib/api";
 import { ArrowLeft, UserCheck, AlertCircle, Shield, RefreshCw } from "lucide-react";
 
 const PROTECTED_USER_ID = "149f8e7c-1325-48b5-92b2-a633e63593ff";
@@ -12,6 +13,7 @@ const PROTECTED_USER_ID = "149f8e7c-1325-48b5-92b2-a633e63593ff";
 export default function EditUserPage({ params }: { params: Promise<{ id: string }> }) {
   const resolvedParams = use(params);
   const userId = resolvedParams.id;
+  const { user: currentUser } = useAuth();
 
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
@@ -23,9 +25,16 @@ export default function EditUserPage({ params }: { params: Promise<{ id: string 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+
   const router = useRouter();
 
   const isProtected = userId.toLowerCase() === PROTECTED_USER_ID.toLowerCase();
+  const isSelf = Boolean(
+    currentUser &&
+      (currentUser.id.toLowerCase() === userId.toLowerCase() ||
+        currentUser.id.toLowerCase() === PROTECTED_USER_ID.toLowerCase())
+  );
+  const canEdit = !isProtected || isSelf;
 
   useEffect(() => {
     let active = true;
@@ -56,6 +65,10 @@ export default function EditUserPage({ params }: { params: Promise<{ id: string 
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (!canEdit) {
+      setError("This account is protected and can only be edited by the protected user.");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -105,7 +118,7 @@ export default function EditUserPage({ params }: { params: Promise<{ id: string 
                 alignItems: "center",
                 gap: 4,
               }}
-              title="This user is protected and can never be deleted"
+              title="Protected system user (cannot be deleted; only editable by this user)"
             >
               <Shield size={12} />
               Protected User
@@ -132,7 +145,16 @@ export default function EditUserPage({ params }: { params: Promise<{ id: string 
           >
             <Shield size={18} color="#58a6ff" />
             <span style={{ fontSize: 13, color: "#c9d1d9" }}>
-              <strong>Protected System Account:</strong> User <code className="mono">{userId}</code> is protected by system rules and can never be deleted.
+              <strong>Protected System Account:</strong> User <code className="mono">{userId}</code> is protected by system rules: it can never be deleted and can only be edited by this user.
+            </span>
+          </div>
+        )}
+
+        {isProtected && !canEdit && (
+          <div className="auth-banner error" style={{ marginTop: 16 }}>
+            <AlertCircle size={16} />
+            <span>
+              Permission denied: User <code>{userId}</code> is a protected system account and can only be edited by themselves.
             </span>
           </div>
         )}
@@ -163,6 +185,7 @@ export default function EditUserPage({ params }: { params: Promise<{ id: string 
               <input
                 className="input"
                 required
+                disabled={!canEdit || busy}
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 placeholder="e.g. jdoe"
@@ -175,6 +198,7 @@ export default function EditUserPage({ params }: { params: Promise<{ id: string 
                 type="email"
                 className="input"
                 required
+                disabled={!canEdit || busy}
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="e.g. jdoe@example.com"
@@ -186,6 +210,7 @@ export default function EditUserPage({ params }: { params: Promise<{ id: string 
                 Given name
                 <input
                   className="input"
+                  disabled={!canEdit || busy}
                   value={givenName}
                   onChange={(e) => setGivenName(e.target.value)}
                   placeholder="First name"
@@ -195,6 +220,7 @@ export default function EditUserPage({ params }: { params: Promise<{ id: string 
                 Surname
                 <input
                   className="input"
+                  disabled={!canEdit || busy}
                   value={surname}
                   onChange={(e) => setSurname(e.target.value)}
                   placeholder="Last name"
@@ -204,7 +230,7 @@ export default function EditUserPage({ params }: { params: Promise<{ id: string 
 
             <label>
               Role
-              <select className="input" value={role} onChange={(e) => setRole(e.target.value)}>
+              <select className="input" disabled={!canEdit || busy} value={role} onChange={(e) => setRole(e.target.value)}>
                 <option value="admin">Administrator</option>
                 <option value="super_admin">Super Admin</option>
                 <option value="operator">Operator</option>
@@ -218,6 +244,7 @@ export default function EditUserPage({ params }: { params: Promise<{ id: string 
                 type="password"
                 className="input"
                 minLength={8}
+                disabled={!canEdit || busy}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Leave blank to keep existing password"
@@ -227,9 +254,10 @@ export default function EditUserPage({ params }: { params: Promise<{ id: string 
               </span>
             </label>
 
-            <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", fontSize: 13 }}>
+            <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: canEdit ? "pointer" : "not-allowed", fontSize: 13 }}>
               <input
                 type="checkbox"
+                disabled={!canEdit || busy}
                 checked={mustChangePassword}
                 onChange={(e) => setMustChangePassword(e.target.checked)}
               />
@@ -237,8 +265,8 @@ export default function EditUserPage({ params }: { params: Promise<{ id: string 
             </label>
 
             <div style={{ display: "flex", gap: 10, marginTop: 8 }}>
-              <button className="btn" disabled={busy} type="submit">
-                {busy ? "Saving…" : "Save changes"}
+              <button className="btn" disabled={busy || !canEdit} type="submit" title={!canEdit ? "Only the protected user can edit this account" : undefined}>
+                {busy ? "Saving…" : !canEdit ? "Editing not permitted" : "Save changes"}
               </button>
               <Link href="/users" className="btn secondary">
                 Cancel

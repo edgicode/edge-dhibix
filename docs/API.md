@@ -187,6 +187,8 @@ Body:
 }
 ```
 
+> **Note:** User `149f8e7c-1325-48b5-92b2-a633e63593ff` is a protected system account and can only be edited by themselves. Edit requests from other users will return `403 Forbidden`.
+
 ### Delete User
 `DELETE /api/v1/users/{id}`
 Header: `Authorization: Bearer <token>`

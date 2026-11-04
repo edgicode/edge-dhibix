@@ -363,6 +363,13 @@ func (a *API) updateUser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	caller := userFromContext(r.Context())
+	if strings.EqualFold(id, store.ProtectedUserID) || strings.EqualFold(target.ID, store.ProtectedUserID) {
+		if caller == nil || !strings.EqualFold(caller.ID, store.ProtectedUserID) {
+			writeError(w, http.StatusForbidden, "user "+store.ProtectedUserID+" is protected and can only be edited by themselves")
+			return
+		}
+	}
+
 	if caller != nil {
 		if target.Role == "super_admin" && caller.Role != "super_admin" && caller.ID != target.ID {
 			writeError(w, http.StatusForbidden, "only super administrators may edit a super administrator")
