@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Shell } from "../../components/shell";
 import { api } from "../../lib/api";
-import { Users as UsersIcon, ShieldAlert, ShieldCheck, KeyRound, RefreshCw, AlertCircle } from "lucide-react";
+import { Users as UsersIcon, ShieldAlert, ShieldCheck, Plus, RefreshCw, AlertCircle } from "lucide-react";
 
 interface SystemUser {
   id: string;
@@ -61,8 +61,8 @@ export default function UsersPage() {
             >
               <RefreshCw size={14} className={loading ? "spin" : ""} /> Refresh
             </button>
-            <Link className="btn" href="/auth/update-password">
-              <KeyRound size={14} style={{ marginRight: 6 }} /> Update password
+            <Link className="btn" href="/users/new">
+              <Plus size={14} style={{ marginRight: 6 }} /> Add
             </Link>
           </div>
         </div>
