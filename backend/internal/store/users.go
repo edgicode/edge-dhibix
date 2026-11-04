@@ -226,3 +226,19 @@ func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
 	}
 	return out, rows.Err()
 }
+
+// DeleteUser removes a user record from the database.
+func (s *Store) DeleteUser(ctx context.Context, id string) error {
+	res, err := s.DB.ExecContext(ctx, "DELETE FROM users WHERE id = $1", id)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}

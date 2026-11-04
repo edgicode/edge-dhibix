@@ -5,10 +5,12 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 
@@ -216,4 +218,145 @@ func (a *API) listUsers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, users)
+}
+
+type createUserRequest struct {
+	Username           string `json:"username"`
+	Email              string `json:"email"`
+	GivenName          string `json:"given_name"`
+	Surname            string `json:"surname"`
+	Role               string `json:"role"`
+	Password           string `json:"password"`
+	MustChangePassword *bool  `json:"must_change_password"`
+}
+
+// createUser provisions a new administrator account.
+func (a *API) createUser(w http.ResponseWriter, r *http.Request) {
+	var in createUserRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	cleanUsername := strings.ToLower(strings.TrimSpace(in.Username))
+	cleanEmail := strings.ToLower(strings.TrimSpace(in.Email))
+
+	if cleanUsername == "" {
+		writeError(w, http.StatusBadRequest, "username is required")
+		return
+	}
+	if cleanEmail == "" {
+		writeError(w, http.StatusBadRequest, "email is required")
+		return
+	}
+	if len(in.Password) < 8 {
+		writeError(w, http.StatusBadRequest, "password must be at least 8 characters")
+		return
+	}
+
+	role := strings.ToLower(strings.TrimSpace(in.Role))
+	if role != "super_admin" && role != "admin" {
+		role = "admin"
+	}
+
+	// Check if username already exists
+	if _, err := a.store.GetUserByUsername(r.Context(), cleanUsername); err == nil {
+		writeError(w, http.StatusConflict, "a user with this username already exists")
+		return
+	}
+
+	hash, err := bcrypt.GenerateFromPassword([]byte(in.Password), bcrypt.DefaultCost)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to hash password")
+		return
+	}
+
+	mustChange := true
+	if in.MustChangePassword != nil {
+		mustChange = *in.MustChangePassword
+	}
+
+	now := time.Now().UTC()
+	newUser := &store.User{
+		ID:                 uuid.NewString(),
+		Username:           cleanUsername,
+		Email:              cleanEmail,
+		PasswordHash:       string(hash),
+		GivenName:          strings.TrimSpace(in.GivenName),
+		Surname:            strings.TrimSpace(in.Surname),
+		Role:               role,
+		MustChangePassword: mustChange,
+		CreatedAt:          now,
+		UpdatedAt:          now,
+	}
+
+	if err := a.store.CreateUser(r.Context(), newUser); err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "unique") {
+			writeError(w, http.StatusConflict, "username or email already in use")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to create user: "+err.Error())
+		return
+	}
+
+	a.audit(r, "user.created", "", map[string]any{
+		"user_id":  newUser.ID,
+		"username": newUser.Username,
+		"email":    newUser.Email,
+		"role":     newUser.Role,
+	})
+
+	writeJSON(w, http.StatusCreated, newUser)
+}
+
+// getUser retrieves a single user by ID.
+func (a *API) getUser(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if id == "" {
+		writeError(w, http.StatusBadRequest, "user id is required")
+		return
+	}
+	u, err := a.store.GetUserByID(r.Context(), id)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "user not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "database error")
+		return
+	}
+	writeJSON(w, http.StatusOK, u)
+}
+
+// deleteUser removes a user account and invalidates their active sessions.
+func (a *API) deleteUser(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if id == "" {
+		writeError(w, http.StatusBadRequest, "user id is required")
+		return
+	}
+
+	if caller := userFromContext(r.Context()); caller != nil && caller.ID == id {
+		writeError(w, http.StatusBadRequest, "cannot delete your own account")
+		return
+	}
+
+	_ = a.store.DeleteUserSessions(r.Context(), id)
+	if err := a.store.DeleteUser(r.Context(), id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "user not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to delete user")
+		return
+	}
+
+	a.audit(r, "user.deleted", "", map[string]any{
+		"user_id": id,
+	})
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":  "ok",
+		"message": "user deleted",
+	})
 }

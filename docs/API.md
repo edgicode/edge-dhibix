@@ -149,6 +149,30 @@ Header: `Authorization: Bearer <token>`
 `GET /api/v1/users`
 Header: `Authorization: Bearer <token>`
 
+### Create User
+`POST /api/v1/users`
+Header: `Authorization: Bearer <token>`
+Body:
+```json
+{
+  "username": "jdoe",
+  "email": "jdoe@example.com",
+  "given_name": "John",
+  "surname": "Doe",
+  "role": "admin",
+  "password": "initialpassword",
+  "must_change_password": true
+}
+```
+
+### Get User
+`GET /api/v1/users/{id}`
+Header: `Authorization: Bearer <token>`
+
+### Delete User
+`DELETE /api/v1/users/{id}`
+Header: `Authorization: Bearer <token>`
+
 
 ## Operations (Phase 1)
 

@@ -218,6 +218,9 @@ func (a *API) routes() http.Handler {
 			r.Post("/auth/update-password", a.changePassword)
 			r.Post("/auth/logout", a.logout)
 			r.Get("/users", a.listUsers)
+			r.Post("/users", a.createUser)
+			r.Get("/users/{id}", a.getUser)
+			r.Delete("/users/{id}", a.deleteUser)
 		})
 
 		// Dashboard routes: ADMIN_API_TOKEN or user session.

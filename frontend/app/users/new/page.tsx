@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Shell } from "../../../components/shell";
-import { api } from "../../../lib/api";
+import { createUser } from "../../../lib/api";
 import { ArrowLeft, UserPlus, AlertCircle } from "lucide-react";
 
 export default function NewUser() {
@@ -24,17 +24,14 @@ export default function NewUser() {
     setBusy(true);
     setError("");
     try {
-      await api("/users", {
-        method: "POST",
-        body: JSON.stringify({
-          username,
-          email,
-          given_name: givenName,
-          surname,
-          role,
-          password,
-          must_change_password: mustChangePassword,
-        }),
+      await createUser({
+        username,
+        email,
+        given_name: givenName,
+        surname,
+        role,
+        password,
+        must_change_password: mustChangePassword,
       });
       router.push("/users");
     } catch (e) {

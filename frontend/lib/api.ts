@@ -42,6 +42,35 @@ export async function api<T>(path:string, init?:RequestInit):Promise<T> {
   return res.json();
 }
 
+export type SystemUser = {
+  id: string;
+  username: string;
+  email: string;
+  given_name: string;
+  surname: string;
+  role: string;
+  must_change_password: boolean;
+  created_at: string;
+};
+
+export type CreateUserPayload = {
+  username: string;
+  email: string;
+  given_name?: string;
+  surname?: string;
+  role?: string;
+  password?: string;
+  must_change_password?: boolean;
+};
+
+export const listUsers = () => api<SystemUser[]>("/users");
+export const createUser = (u: CreateUserPayload) =>
+  api<SystemUser>("/users", { method: "POST", body: JSON.stringify(u) });
+export const getUser = (id: string) => api<SystemUser>("/users/" + encodeURIComponent(id));
+export const deleteUser = (id: string) =>
+  api<{ status: string; message: string }>("/users/" + encodeURIComponent(id), { method: "DELETE" });
+
+
 export type DiskMetric = { device:string; mount_point:string; fs_type:string; total_bytes:number; used_bytes:number; available_bytes:number; used_percent:number };
 export type InterfaceMetric = { name:string; addresses?:string[]; rx_bytes:number; tx_bytes:number; rx_packets:number; tx_packets:number; rx_errors:number; tx_errors:number; rx_bytes_per_sec:number; tx_bytes_per_sec:number; rx_packets_per_sec?:number; tx_packets_per_sec?:number; virtual?:boolean; up?:boolean; mtu?:number };
 export type Snapshot = {
