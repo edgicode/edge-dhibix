@@ -109,7 +109,7 @@ func ValidateSettings(in *store.ServerSettings) error {
 		}
 	}
 	in.Tags = tags
-	return nil
+	return validateProfile(in)
 }
 
 func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
@@ -151,6 +151,12 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 	add(prev.Notes != in.Notes, "notes")
 	add(prev.TelemetryIntervalSeconds != in.TelemetryIntervalSeconds, "telemetry_interval_seconds")
 	add(prev.AgentLogLevel != in.AgentLogLevel, "agent_log_level")
+	add(prev.Hostname != in.Hostname || prev.Purpose != in.Purpose || prev.ServerGroup != in.ServerGroup ||
+		prev.Provider != in.Provider || prev.Location != in.Location || prev.Timezone != in.Timezone, "profile")
+	add(strings.Join(prev.ExtraIPs, ",") != strings.Join(in.ExtraIPs, ","), "extra_ips")
+	add(strings.Join(prev.FileRoots, ",") != strings.Join(in.FileRoots, ","), "file_roots")
+	add(strings.Join(prev.Restrictions, ",") != strings.Join(in.Restrictions, ","), "restrictions")
+	add(prev.MaintenanceWindow != in.MaintenanceWindow || prev.BackupPreference != in.BackupPreference, "maintenance")
 	add(prev.CPUAlertPercent != in.CPUAlertPercent || prev.MemoryAlertPercent != in.MemoryAlertPercent || prev.DiskAlertPercent != in.DiskAlertPercent, "alert_thresholds")
 	out, err := a.store.UpdateServerSettings(r.Context(), in, a.actor(r), changed)
 	if err != nil {

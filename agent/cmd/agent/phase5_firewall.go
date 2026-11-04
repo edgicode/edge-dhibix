@@ -321,6 +321,13 @@ func guarded(ctx context.Context, cfg Config, rollback int, progress progressFn,
 	progress(50, fmt.Sprintf("verifying management connection (rollback in %ds)", rollback))
 	deadline := time.Now().Add(time.Duration(rollback) * time.Second)
 	for time.Now().Before(deadline) {
+		sshOK, sshWhy := sshInboundOpen(ctx)
+		if !sshOK {
+			if err := snap.restore(); err != nil {
+				return opResult{}, fmt.Errorf("change blocks inbound SSH (%s) and rollback FAILED: %v", sshWhy, err)
+			}
+			return opResult{Result: map[string]any{"applied": false, "rolled_back": true}}, fmt.Errorf("change would block inbound SSH (%s); firewall rolled back automatically", sshWhy)
+		}
 		if apiReachable(cfg) {
 			return opResult{Output: "change applied; management connection verified", Result: map[string]any{"applied": true, "verified": true}}, nil
 		}
@@ -456,4 +463,38 @@ func runFirewallToggle(ctx context.Context, cfg Config, params json.RawMessage, 
 		_, err := runPriv(ctx, "ufw", "--force", "enable")
 		return err
 	})
+}
+
+// sshInboundOpen evaluates the active ufw ruleset the way ufw does (first
+// matching inbound rule wins, then the default incoming policy) and reports
+// whether new inbound connections to the SSH port are still accepted. The
+// management-connection check alone is not enough: the agent's connection
+// is outbound and survives rules that lock out SSH.
+func sshInboundOpen(ctx context.Context) (bool, string) {
+	rules, enabled, err := ufwRules(ctx)
+	if err != nil {
+		return false, "could not read firewall rules: " + err.Error()
+	}
+	if !enabled {
+		return true, "firewall disabled"
+	}
+	for _, r := range rules {
+		if r.Direction != "in" || !r.SSH {
+			continue
+		}
+		switch r.Action {
+		case "allow", "limit":
+			return true, "allowed by " + r.Raw
+		default:
+			return false, "blocked by " + r.Raw
+		}
+	}
+	b, err := runPriv(ctx, "ufw", "status", "verbose")
+	if err != nil {
+		return false, "could not read default policy"
+	}
+	if strings.Contains(string(b), "allow (incoming)") {
+		return true, "default incoming policy is allow"
+	}
+	return false, "no rule allows SSH and the default incoming policy is deny"
 }

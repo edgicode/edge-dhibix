@@ -142,6 +142,7 @@ function Users({ serverId, setConfirm, setNotice }: Ctx) {
   const { data, loading, error, reload } = useAgentData(() => userList(serverId), [serverId]);
   const [showSystem, setShowSystem] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [detail, setDetail] = useState<SystemUser | null>(null);
   const rows = (data?.users ?? []).filter((u) => showSystem || !u.system);
   const guard = (u: SystemUser) => u.protected || u.logged_in;
   return (
@@ -158,7 +159,7 @@ function Users({ serverId, setConfirm, setNotice }: Ctx) {
             <thead><tr><th>User</th><th>UID</th><th>Groups</th><th>Shell</th><th>State</th><th /></tr></thead>
             <tbody>{rows.map((u) => (
               <tr key={u.username}>
-                <td data-label="User"><span className="mono">{u.username}</span>{u.comment && <div className="muted" style={{ fontSize: 12 }}>{u.comment}</div>}</td>
+                <td data-label="User"><button type="button" className="link-btn mono" style={{ background: "none", border: 0, padding: 0, color: "inherit", cursor: "pointer", textDecoration: "underline" }} onClick={() => setDetail(u)}>{u.username}</button>{u.comment && <div className="muted" style={{ fontSize: 12 }}>{u.comment}</div>}</td>
                 <td data-label="UID">{u.uid}</td>
                 <td data-label="Groups" className="wrap-anywhere" style={{ fontSize: 12 }}>{(u.groups ?? []).join(", ") || "—"}</td>
                 <td data-label="Shell" className="mono" style={{ fontSize: 12 }}>{u.shell}</td>
@@ -184,8 +185,31 @@ function Users({ serverId, setConfirm, setNotice }: Ctx) {
           </table></div>
         )}
       </div>
+      {detail && <UserDetails user={detail} onClose={() => setDetail(null)} />}
       {creating && <CreateUser serverId={serverId} onClose={() => setCreating(false)} onDone={(m) => { setNotice(m); reload(); }} />}
     </>
+  );
+}
+
+function UserDetails({ user: u, onClose }: { user: SystemUser; onClose: () => void }) {
+  const row = (k: string, v: React.ReactNode) => <tr key={k}><th style={{ textAlign: "left", width: 160 }}>{k}</th><td className="wrap-anywhere">{v}</td></tr>;
+  return (
+    <Modal title={`User ${u.username}`} onClose={onClose} actions={<button type="button" className="btn secondary" onClick={onClose}>Close</button>}>
+      <table className="table"><tbody>
+        {row("Username", <span className="mono">{u.username}</span>)}
+        {row("Full name / comment", u.comment || "—")}
+        {row("UID / GID", `${u.uid} / ${u.gid}`)}
+        {row("Home directory", <span className="mono">{u.home}</span>)}
+        {row("Shell", <span className="mono">{u.shell}</span>)}
+        {row("Groups", (u.groups ?? []).join(", ") || "—")}
+        {row("Account type", u.system ? "System account" : "Regular user")}
+        {row("Administrator (sudo)", u.sudo ? "Yes" : "No")}
+        {row("Password", u.password_state)}
+        {row("Status", u.locked ? "Locked" : "Active")}
+        {row("Logged in now", u.logged_in ? "Yes" : "No")}
+        {row("Protected", u.protected ? "Yes — cannot be locked or deleted" : "No")}
+      </tbody></table>
+    </Modal>
   );
 }
 

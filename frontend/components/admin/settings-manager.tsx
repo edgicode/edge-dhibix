@@ -6,13 +6,14 @@
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
-  RebootEvent, ServerSettings, cancelPower, deleteServer, fetchPowerEvents, fetchServerSettings, isActivePower,
+  RebootEvent, SERVER_RESTRICTIONS, ServerSettings, cancelPower, deleteServer, disconnectAgent, fetchPowerEvents, fetchServerSettings, isActivePower,
   requestPower, restartAgent, updateServerSettings,
 } from "../../lib/api";
 import { AgentTokenButton } from "../agent-token-button";
 import { ConfirmDialog, ConfirmSpec, ErrorBanner, Modal, NoticeBanner, errMsg, pillFor, useAgentData } from "./admin-ui";
 
 const eventTone = (s: string) => (s === "completed" ? "ok" : s === "failed" || s === "timed_out" ? "bad" : isActivePower(s) ? "warn" : "idle");
+const split = (s: string) => s.split(/[\s,]+/).map((t) => t.trim()).filter(Boolean);
 const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 export function SettingsManager({ serverId }: { serverId: string }) {
@@ -20,6 +21,7 @@ export function SettingsManager({ serverId }: { serverId: string }) {
   const power = useAgentData(() => fetchPowerEvents(serverId), [serverId], 5_000);
   const [form, setForm] = useState<ServerSettings | null>(null);
   const [tags, setTags] = useState("");
+  const [lists, setLists] = useState({ extra_ips: "", file_roots: "" });
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -27,7 +29,8 @@ export function SettingsManager({ serverId }: { serverId: string }) {
   const [powerDlg, setPowerDlg] = useState<"reboot" | "shutdown" | null>(null);
   const router = useRouter();
 
-  useEffect(() => { if (settings.data) { setForm(settings.data); setTags(settings.data.tags.join(", ")); } }, [settings.data]);
+  useEffect(() => { if (settings.data) { setForm(settings.data); setTags(settings.data.tags.join(", "));
+    setLists({ extra_ips: (settings.data.extra_ips ?? []).join(", "), file_roots: (settings.data.file_roots ?? []).join(", ") }); } }, [settings.data]);
 
   const set = <K extends keyof ServerSettings>(k: K, v: ServerSettings[K]) => setForm((f) => (f ? { ...f, [k]: v } : f));
 
@@ -36,7 +39,7 @@ export function SettingsManager({ serverId }: { serverId: string }) {
     if (!form) return;
     setSaving(true); setError(null);
     try {
-      const out = await updateServerSettings(serverId, { ...form, tags: tags.split(",").map((t) => t.trim()).filter(Boolean) });
+      const out = await updateServerSettings(serverId, { ...form, tags: split(tags), extra_ips: split(lists.extra_ips), file_roots: split(lists.file_roots), restrictions: form.restrictions ?? [] });
       settings.setData(out); setNotice("Settings saved.");
     } catch (err) { setError(errMsg(err)); }
     finally { setSaving(false); }
@@ -69,6 +72,37 @@ export function SettingsManager({ serverId }: { serverId: string }) {
           </div>
           <label className="fm-field">Description<input className="input" value={form.description} maxLength={500} onChange={(e) => set("description", e.target.value)} /></label>
           <label className="fm-field">Notes<textarea className="input" rows={4} value={form.notes} maxLength={5000} onChange={(e) => set("notes", e.target.value)} /></label>
+
+          <h2 style={{ fontSize: 16, margin: "8px 0 0" }}>Server profile</h2>
+          <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))", gap: 12 }}>
+            <label className="fm-field">Hostname<input className="input mono" value={form.hostname ?? ""} maxLength={253} onChange={(e) => set("hostname", e.target.value)} placeholder="mail-1.example.com" /></label>
+            <label className="fm-field">Purpose<input className="input" value={form.purpose ?? ""} maxLength={100} onChange={(e) => set("purpose", e.target.value)} placeholder="Mail server" /></label>
+            <label className="fm-field">Server group<input className="input" value={form.server_group ?? ""} maxLength={100} onChange={(e) => set("server_group", e.target.value)} /></label>
+            <label className="fm-field">Provider<input className="input" value={form.provider ?? ""} maxLength={100} onChange={(e) => set("provider", e.target.value)} placeholder="Hetzner, AWS…" /></label>
+            <label className="fm-field">Datacenter / location<input className="input" value={form.location ?? ""} maxLength={100} onChange={(e) => set("location", e.target.value)} /></label>
+            <label className="fm-field">Time zone<input className="input" value={form.timezone ?? ""} onChange={(e) => set("timezone", e.target.value)} placeholder="Africa/Kampala" /></label>
+          </div>
+          <label className="fm-field">Extra IP addresses (comma separated)<input className="input mono" value={lists.extra_ips} onChange={(e) => setLists({ ...lists, extra_ips: e.target.value })} placeholder="203.0.113.10, 10.0.0.0/24" /></label>
+
+          <h2 style={{ fontSize: 16, margin: "8px 0 0" }}>Access &amp; restrictions</h2>
+          <label className="fm-field">Filesystem access roots (comma separated, empty = agent default)<input className="input mono" value={lists.file_roots} onChange={(e) => setLists({ ...lists, file_roots: e.target.value })} placeholder="/srv, /var/www" /></label>
+          <div style={{ display: "flex", gap: 14, flexWrap: "wrap" }}>
+            {SERVER_RESTRICTIONS.map((r) => {
+              const on = (form.restrictions ?? []).includes(r.key);
+              return <label key={r.key} style={{ fontSize: 13, display: "flex", gap: 6, alignItems: "center" }}>
+                <input type="checkbox" checked={on} onChange={() => set("restrictions", on ? form.restrictions.filter((x) => x !== r.key) : [...(form.restrictions ?? []), r.key])} /> {r.label}</label>;
+            })}
+          </div>
+
+          <h2 style={{ fontSize: 16, margin: "8px 0 0" }}>Maintenance &amp; backups</h2>
+          <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))", gap: 12 }}>
+            <label className="fm-field">Maintenance window<input className="input" value={form.maintenance_window ?? ""} maxLength={100} onChange={(e) => set("maintenance_window", e.target.value)} placeholder="Sun 02:00-04:00" /></label>
+            <label className="fm-field">Backup preference
+              <select className="input" value={form.backup_preference ?? ""} onChange={(e) => set("backup_preference", e.target.value)}>
+                <option value="">Not set</option><option value="none">None</option><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option>
+              </select>
+            </label>
+          </div>
 
           <h2 style={{ fontSize: 16, margin: "8px 0 0" }}>Monitoring &amp; agent</h2>
           <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit,minmax(160px,1fr))", gap: 12 }}>
@@ -125,6 +159,11 @@ export function SettingsManager({ serverId }: { serverId: string }) {
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <button type="button" className="btn danger" disabled={!!active} onClick={() => setPowerDlg("reboot")}>Reboot…</button>
           <button type="button" className="btn danger" disabled={!!active} onClick={() => setPowerDlg("shutdown")}>Shut down…</button>
+          <button type="button" className="btn danger" onClick={() => setConfirm({
+            title: "Disconnect agent?", danger: true,
+            body: <p style={{ margin: 0 }}>The agent&apos;s credential is revoked immediately. The server and its history stay in Edgicode; generate a new agent token to reconnect.</p>,
+            confirmLabel: "Disconnect", run: async () => { await disconnectAgent(serverId); return "Agent disconnected."; },
+          })}>Disconnect server…</button>
           <button type="button" className="btn danger" onClick={() => setConfirm({
             title: "Remove server from management?", danger: true, typeToConfirm: form?.name || "",
             body: <p style={{ margin: 0 }}>This deletes the server and all its history from Edgicode. The machine itself is not touched, but its agent will stop reporting.</p>,

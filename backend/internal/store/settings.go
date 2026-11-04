@@ -26,15 +26,29 @@ type ServerSettings struct {
 	MemoryAlertPercent       int        `json:"memory_alert_percent"`
 	DiskAlertPercent         int        `json:"disk_alert_percent"`
 	SettingsUpdatedAt        *time.Time `json:"settings_updated_at,omitempty"`
+
+	Hostname          string   `json:"hostname"`
+	Purpose           string   `json:"purpose"`
+	ServerGroup       string   `json:"server_group"`
+	Provider          string   `json:"provider"`
+	Location          string   `json:"location"`
+	ExtraIPs          []string `json:"extra_ips"`
+	Timezone          string   `json:"timezone"`
+	FileRoots         []string `json:"file_roots"`
+	Restrictions      []string `json:"restrictions"`
+	MaintenanceWindow string   `json:"maintenance_window"`
+	BackupPreference  string   `json:"backup_preference"`
 }
 
-const settingsCols = `id,name,tags,environment,description,notes,telemetry_interval_seconds,agent_log_level,cpu_alert_percent,memory_alert_percent,disk_alert_percent,settings_updated_at`
+const settingsCols = `id,name,tags,environment,description,notes,telemetry_interval_seconds,agent_log_level,cpu_alert_percent,memory_alert_percent,disk_alert_percent,settings_updated_at,display_hostname,purpose,server_group,provider,location,extra_ips,timezone,file_roots,restrictions,maintenance_window,backup_preference`
 
 func scanSettings(row scanner) (ServerSettings, error) {
 	var s ServerSettings
-	var tags []byte
+	var tags, ips, roots, restr []byte
 	err := row.Scan(&s.ServerID, &s.Name, &tags, &s.Environment, &s.Description, &s.Notes, &s.TelemetryIntervalSeconds,
-		&s.AgentLogLevel, &s.CPUAlertPercent, &s.MemoryAlertPercent, &s.DiskAlertPercent, &s.SettingsUpdatedAt)
+		&s.AgentLogLevel, &s.CPUAlertPercent, &s.MemoryAlertPercent, &s.DiskAlertPercent, &s.SettingsUpdatedAt,
+		&s.Hostname, &s.Purpose, &s.ServerGroup, &s.Provider, &s.Location, &ips, &s.Timezone, &roots, &restr,
+		&s.MaintenanceWindow, &s.BackupPreference)
 	if errors.Is(err, sql.ErrNoRows) {
 		return s, ErrNotFound
 	}
@@ -43,6 +57,10 @@ func scanSettings(row scanner) (ServerSettings, error) {
 	}
 	s.Tags = []string{}
 	_ = json.Unmarshal(tags, &s.Tags)
+	s.ExtraIPs, s.FileRoots, s.Restrictions = []string{}, []string{}, []string{}
+	_ = json.Unmarshal(ips, &s.ExtraIPs)
+	_ = json.Unmarshal(roots, &s.FileRoots)
+	_ = json.Unmarshal(restr, &s.Restrictions)
 	return s, nil
 }
 
@@ -54,15 +72,22 @@ func (s *Store) GetServerSettings(ctx context.Context, serverID string) (ServerS
 // UpdateServerSettings stores validated settings and audits the change.
 func (s *Store) UpdateServerSettings(ctx context.Context, in ServerSettings, actor string, changed []string) (ServerSettings, error) {
 	tags, _ := json.Marshal(in.Tags)
+	ips, _ := json.Marshal(nonNil(in.ExtraIPs))
+	roots, _ := json.Marshal(nonNil(in.FileRoots))
+	restr, _ := json.Marshal(nonNil(in.Restrictions))
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return in, err
 	}
 	defer tx.Rollback()
 	out, err := scanSettings(tx.QueryRowContext(ctx, `UPDATE servers SET name=$2,tags=$3,environment=$4,description=$5,notes=$6,
-telemetry_interval_seconds=$7,agent_log_level=$8,cpu_alert_percent=$9,memory_alert_percent=$10,disk_alert_percent=$11,settings_updated_at=now()
+telemetry_interval_seconds=$7,agent_log_level=$8,cpu_alert_percent=$9,memory_alert_percent=$10,disk_alert_percent=$11,settings_updated_at=now(),
+display_hostname=$12,purpose=$13,server_group=$14,provider=$15,location=$16,extra_ips=$17,timezone=$18,file_roots=$19,restrictions=$20,
+maintenance_window=$21,backup_preference=$22
 WHERE id=$1 RETURNING `+settingsCols, in.ServerID, in.Name, tags, in.Environment, in.Description, in.Notes,
-		in.TelemetryIntervalSeconds, in.AgentLogLevel, in.CPUAlertPercent, in.MemoryAlertPercent, in.DiskAlertPercent))
+		in.TelemetryIntervalSeconds, in.AgentLogLevel, in.CPUAlertPercent, in.MemoryAlertPercent, in.DiskAlertPercent,
+		in.Hostname, in.Purpose, in.ServerGroup, in.Provider, in.Location, ips, in.Timezone, roots, restr,
+		in.MaintenanceWindow, in.BackupPreference))
 	if err != nil {
 		return out, err
 	}
@@ -213,4 +238,11 @@ func (s *Store) LatestOperationAfter(ctx context.Context, serverID, typ string, 
 		return "", nil
 	}
 	return st, err
+}
+
+func nonNil(v []string) []string {
+	if v == nil {
+		return []string{}
+	}
+	return v
 }

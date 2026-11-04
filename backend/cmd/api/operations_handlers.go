@@ -192,6 +192,11 @@ func (a *API) enqueueOp(r *http.Request, serverID string, in createOperationInpu
 	if def.Destructive && !in.Confirm {
 		return fail(428, "this operation is destructive; resend with \"confirm\": true")
 	}
+	if prof, err := a.store.GetServerSettings(r.Context(), serverID); err == nil {
+		if rule := blockedByRestriction(def.Type, prof.Restrictions); rule != "" {
+			return fail(409, "cannot run "+def.Type+": blocked by the server restriction "+rule)
+		}
+	}
 	st, err := a.store.AgentOperations(r.Context(), serverID)
 	if err != nil {
 		return fail(500, "database error")

@@ -413,6 +413,20 @@ export type ServerSettings = {
   server_id:string; name:string; tags:string[]; environment:string; description:string; notes:string;
   telemetry_interval_seconds:number; agent_log_level:string; cpu_alert_percent:number; memory_alert_percent:number;
   disk_alert_percent:number; settings_updated_at?:string;
+  hostname:string; purpose:string; server_group:string; provider:string; location:string; extra_ips:string[]; timezone:string;
+  file_roots:string[]; restrictions:string[]; maintenance_window:string; backup_preference:string;
+};
+export const SERVER_RESTRICTIONS: { key:string; label:string }[] = [
+  { key:"no_reboot", label:"No reboot / shutdown" }, { key:"no_package_changes", label:"No package changes" },
+  { key:"no_user_changes", label:"No user or group changes" }, { key:"no_firewall_changes", label:"No firewall changes" },
+  { key:"read_only_files", label:"File manager read-only" },
+];
+export const disconnectAgent = (id:string) => api<{ status:string }>(`/servers/${id}/agent-token`, { method:"DELETE" });
+const PACKAGE_CHANGE_TYPES = ["package.install", "package.remove", "package.upgrade"];
+// Package update history: every install/remove/upgrade is an audited operation.
+export const fetchPackageHistory = async (id:string) => {
+  const lists = await Promise.all(PACKAGE_CHANGE_TYPES.map((type) => fetchServerOperations(id, { type, limit: 50 })));
+  return lists.flatMap((l) => l.operations).sort((x, y) => y.created_at.localeCompare(x.created_at));
 };
 export type RebootEvent = {
   id:string; server_id:string; type:"reboot"|"shutdown"|string; reason:string; initiated_by:string; operation_id?:string;
