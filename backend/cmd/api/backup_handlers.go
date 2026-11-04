@@ -708,7 +708,7 @@ func (a *API) agentBackupCredentials(w http.ResponseWriter, r *http.Request) {
 	destID := in.DestinationID
 	if in.JobID != "" {
 		j, err := a.store.GetBackupJob(ctx, in.JobID)
-		if err != nil || j.ServerID != serverID || j.Status != "running" {
+		if err != nil || j.ServerID != serverID || (j.Status != "running" && j.Status != "verifying") {
 			writeError(w, 403, "no running backup job for this server")
 			return
 		}
