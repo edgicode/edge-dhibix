@@ -187,6 +187,14 @@ func main() {
 		go api.trackReboots(context.Background())
 		go api.maintenanceEngine(context.Background())
 	}
+	// The backup engine has its own switch so it keeps running when
+	// RUN_MAINTENANCE=false hands maintenance to the worker. Set
+	// RUN_BACKUP_ENGINE=false only when the worker runs it instead
+	// (worker: RUN_BACKUP_ENGINE=true). Ticks take an advisory lock, so
+	// running it in several processes is safe.
+	if !strings.EqualFold(os.Getenv("RUN_BACKUP_ENGINE"), "false") {
+		go api.backupEngine(context.Background())
+	}
 
 	// Cross-replica live updates via PostgreSQL LISTEN/NOTIFY. Disable with
 	// SSE_CROSS_REPLICA=false for single-instance deployments.
@@ -224,6 +232,8 @@ func (a *API) routes() http.Handler {
 		// Operations channel. Poll may long-poll up to maxLongPoll seconds.
 		r.With(middleware.Timeout(time.Duration(maxLongPoll+5)*time.Second)).Post("/agents/operations/poll", a.agentPoll)
 		r.With(timeout).Post("/agents/operations/{opId}/report", a.agentReport)
+		// Phase 7: backup credentials, released only during a running backup operation.
+		r.With(timeout).Post("/agents/backups/credentials", a.agentBackupCredentials)
 
 		// Public authentication routes
 		r.With(timeout).Post("/auth/login", a.login)
@@ -268,6 +278,7 @@ func (a *API) routes() http.Handler {
 			a.settingsRoutes(r)
 			a.terminalRoutes(r)
 			a.maintenanceRoutes(r)
+			a.backupRoutes(r)
 		})
 	})
 	return r

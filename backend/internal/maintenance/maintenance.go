@@ -164,7 +164,7 @@ func Kinds() []Kind {
 		{"service_restart", "Service restart", "Restarts a systemd service.", true, ""},
 		{"docker_update", "Docker update", "Pulls the latest version of an image and optionally restarts a container.", true, ""},
 		{"disk_cleanup", "Disk cleanup", "Cleans the package cache, vacuums old journal logs and optionally prunes unused Docker data.", true, ""},
-		{"backup", "Backup creation", "Creates a backup before other steps run.", false, "the backup engine is delivered in Phase 7"},
+		{"backup", "Backup creation", "Runs a backup policy and waits for it before other steps run.", true, ""},
 		{"health_check", "Health check", "Checks that the agent answers and the server reports online.", true, ""},
 		{"custom", "Custom approved operation", "Runs any allowlisted agent operation with validated parameters.", true, ""},
 	}
@@ -226,7 +226,11 @@ func (s Step) Expand(title string) ([]Action, error) {
 		}
 		acts = []Action{{Label: s.Operation, Type: s.Operation, Params: p}}
 	case "backup":
-		return nil, errors.New("backup steps need the backup engine, which is delivered in Phase 7")
+		// Operation holds the backup policy id; the maintenance engine queues it.
+		if strings.TrimSpace(s.Operation) == "" {
+			return nil, errors.New("backup step needs a backup policy")
+		}
+		return []Action{{Label: "Backup (policy " + s.Operation + ")", Type: "backup.policy", Params: raw(map[string]any{"policy_id": s.Operation}), Verify: "backup"}}, nil
 	default:
 		return nil, fmt.Errorf("unknown step kind %q", s.Kind)
 	}

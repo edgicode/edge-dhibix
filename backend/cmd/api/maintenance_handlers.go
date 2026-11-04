@@ -686,6 +686,10 @@ func (a *API) advanceStep(ctx context.Context, run store.MaintenanceRun, s store
 		_ = a.store.UpdateStep(ctx, s.ID, "failed", msg, nil, now)
 		_ = a.store.SkipRemaining(ctx, run.ID, s.ServerID, "skipped after a failed step", now)
 	}
+	if s.OperationType == "backup.policy" {
+		a.advanceBackupStep(ctx, s, fail, now)
+		return
+	}
 	switch s.Status {
 	case "pending":
 		def, ok := operations.Lookup(s.OperationType)
@@ -765,3 +769,51 @@ func trimMsg(s string) string {
 
 // mayManageMaintenance: administrators schedule and abort maintenance.
 func mayManageMaintenance(role string) bool { return role == "admin" || role == "super_admin" }
+
+// advanceBackupStep runs a Phase 7 backup policy for one server inside a
+// maintenance run and succeeds only once every job finished successfully.
+func (a *API) advanceBackupStep(ctx context.Context, s store.RunStep, fail func(string), now time.Time) {
+	switch s.Status {
+	case "pending":
+		var p struct {
+			PolicyID string `json:"policy_id"`
+		}
+		_ = json.Unmarshal(s.Params, &p)
+		pol, err := a.store.GetPolicy(ctx, p.PolicyID)
+		if err != nil {
+			fail("backup policy not found")
+			return
+		}
+		jobs, err := a.enqueuePolicy(ctx, pol, "maintenance", "maintenance", s.ServerID)
+		if err != nil || len(jobs) == 0 {
+			fail("could not queue backup: server is not targeted by the policy or " + fmt.Sprint(err))
+			return
+		}
+		ids := make([]string, 0, len(jobs))
+		for _, j := range jobs {
+			ids = append(ids, j.ID)
+		}
+		_ = a.store.UpdateStep(ctx, s.ID, "running", "jobs:"+strings.Join(ids, ","), nil, now)
+	case "running", "verifying":
+		ids := strings.Split(strings.TrimPrefix(s.Message, "jobs:"), ",")
+		for _, id := range ids {
+			j, err := a.store.GetBackupJob(ctx, id)
+			if err != nil {
+				fail("backup job disappeared")
+				return
+			}
+			switch j.Status {
+			case "succeeded":
+			case "failed", "cancelled":
+				fail("backup " + j.Status + ": " + j.Error)
+				return
+			default:
+				if s.StartedAt != nil && now.Sub(*s.StartedAt) > 24*time.Hour {
+					fail("backup did not finish within 24 hours")
+				}
+				return
+			}
+		}
+		_ = a.store.UpdateStep(ctx, s.ID, "succeeded", "backup completed", nil, now)
+	}
+}
