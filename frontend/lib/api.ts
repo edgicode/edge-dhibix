@@ -572,7 +572,7 @@ export type BackupPolicy = { id:string; name:string; description:string; kind:st
 export type BackupPolicyInput = { name:string; description:string; kind:string; server_ids:string[]; group_ids:string[]; destination_ids:string[];
   include_paths:string[]; exclude_paths:string[]; targets:string[]; schedule:string; schedule_time:string; timezone:string; window_minutes:number;
   max_concurrent:number; max_retries:number; retry_delay_minutes:number; bandwidth_kbps:number; priority:number;
-  last:number; hourly:number; daily:number; weekly:number; monthly:number; yearly:number; verify_after:boolean; notify_on_failure:boolean; enabled:boolean };
+  keep_last:number; keep_hourly:number; keep_daily:number; keep_weekly:number; keep_monthly:number; keep_yearly:number; verify_after:boolean; notify_on_failure:boolean; enabled:boolean };
 export type BackupJob = { id:string; policy_id?:string; server_id:string; destination_id:string; kind:string; trigger:string; status:string; priority:number; attempt:number;
   retry_after?:string; operation_id?:string; verify_operation_id?:string; progress:number; message:string; error:string; snapshot_id:string;
   files_new:number; files_total:number; bytes_added:number; bytes_processed:number; requested_by:string; created_at:string; started_at?:string; finished_at?:string };

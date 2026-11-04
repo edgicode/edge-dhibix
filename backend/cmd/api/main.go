@@ -186,6 +186,13 @@ func main() {
 		go api.expireOperationsLoop(context.Background())
 		go api.trackReboots(context.Background())
 		go api.maintenanceEngine(context.Background())
+	}
+	// The backup engine has its own switch so it keeps running when
+	// RUN_MAINTENANCE=false hands maintenance to the worker. Set
+	// RUN_BACKUP_ENGINE=false only when the worker runs it instead
+	// (worker: RUN_BACKUP_ENGINE=true). Ticks take an advisory lock, so
+	// running it in several processes is safe.
+	if !strings.EqualFold(os.Getenv("RUN_BACKUP_ENGINE"), "false") {
 		go api.backupEngine(context.Background())
 	}
 

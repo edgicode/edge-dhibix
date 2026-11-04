@@ -25,7 +25,7 @@ export function PolicyEditor({ policy, servers, groups, destinations, presetServ
     timezone: p?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC", window_minutes: p?.window_minutes || 0,
     max_concurrent: p?.max_concurrent || 2, max_retries: p?.max_retries ?? 2, retry_delay_minutes: p?.retry_delay_minutes || 15,
     bandwidth_kbps: p?.bandwidth_kbps || 0, priority: p?.priority || 5,
-    last: p?.keep_last ?? 3, hourly: p?.keep_hourly || 0, daily: p?.keep_daily ?? 7, weekly: p?.keep_weekly ?? 4, monthly: p?.keep_monthly ?? 6, yearly: p?.keep_yearly || 0,
+    keep_last: p?.keep_last ?? 3, keep_hourly: p?.keep_hourly || 0, keep_daily: p?.keep_daily ?? 7, keep_weekly: p?.keep_weekly ?? 4, keep_monthly: p?.keep_monthly ?? 6, keep_yearly: p?.keep_yearly || 0,
     verify_after: p?.verify_after ?? true, notify_on_failure: p?.notify_on_failure ?? true, enabled: p?.enabled ?? true,
   });
   const [sched, setSched] = useState(preset);
@@ -116,7 +116,7 @@ export function PolicyEditor({ policy, servers, groups, destinations, presetServ
 
         <strong style={{ fontSize: 14 }}>Retention</strong>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(110px,1fr))", gap: 10 }}>
-          {num("last", "Keep latest")}{num("hourly", "Hourly")}{num("daily", "Daily")}{num("weekly", "Weekly")}{num("monthly", "Monthly")}{num("yearly", "Yearly")}
+          {num("keep_last", "Keep latest")}{num("keep_hourly", "Hourly")}{num("keep_daily", "Daily")}{num("keep_weekly", "Weekly")}{num("keep_monthly", "Monthly")}{num("keep_yearly", "Yearly")}
         </div>
         <span className="muted" style={{ fontSize: 11 }}>Locked recovery points and the newest verified one are never deleted.</span>
 

@@ -575,6 +575,10 @@ func (a *API) cancelBackupJob(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "database error")
 		return
 	}
+	// Re-read: a verification may have been queued between the read and the cancel.
+	if cur, err := a.store.GetBackupJob(r.Context(), j.ID); err == nil {
+		j = cur
+	}
 	// restic writes snapshots atomically, so stopping mid-upload leaves no
 	// partial snapshot; unreferenced data is removed by the next prune.
 	for _, op := range []*string{j.OperationID, j.VerifyOperationID} {
@@ -612,7 +616,11 @@ func (a *API) lockRecoveryPoint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, err := a.store.LockRecoveryPoint(r.Context(), chi.URLParam(r, "rid"), in.Locked, strings.TrimSpace(in.Reason), a.actor(r))
-	if err != nil {
+	switch {
+	case errors.Is(err, store.ErrConflict):
+		writeError(w, 409, "this recovery point is already being deleted by retention and can no longer be locked")
+		return
+	case err != nil:
 		writeError(w, 404, "recovery point not found")
 		return
 	}
@@ -631,6 +639,10 @@ func (a *API) verifyRecoveryPoint(w http.ResponseWriter, r *http.Request) {
 	op, err := a.queueBackupOp(r.Context(), p.ServerID, "backup.check", operations.BackupRepoParams{DestinationID: p.DestinationID, SnapshotID: p.SnapshotID, ReadDataPercent: 10}, "user:"+a.actor(r), "")
 	if err != nil {
 		writeError(w, 500, "could not queue verification")
+		return
+	}
+	if err := a.store.StartRecoveryPointCheck(r.Context(), p.ID, op.ID); err != nil {
+		writeError(w, 500, "database error")
 		return
 	}
 	writeJSON(w, 202, map[string]any{"operation": op})
@@ -776,6 +788,9 @@ func (a *API) queueBackupOp(ctx context.Context, serverID, typ string, params an
 	return op, err
 }
 
+// backupEngine runs the scheduler/dispatcher/monitor loop. It may run in
+// several processes (API replicas, worker): each tick takes a database
+// advisory lock so only one process acts at a time.
 func (a *API) backupEngine(ctx context.Context) {
 	t := time.NewTicker(20 * time.Second)
 	defer t.Stop()
@@ -786,9 +801,11 @@ func (a *API) backupEngine(ctx context.Context) {
 		case <-t.C:
 		}
 		c, cancel := context.WithTimeout(ctx, 90*time.Second)
-		if err := a.backupTick(c, time.Now().UTC()); err != nil {
+		if _, err := a.store.WithBackupEngineLock(c, func() error { return a.backupTick(c, time.Now().UTC()) }); err != nil {
 			log.Printf("backup engine: %v", err)
 		}
+		// Destination tests are tracked in this process's memory only.
+		a.monitorDestTests(c)
 		cancel()
 	}
 }
@@ -828,7 +845,7 @@ func (a *API) backupTick(ctx context.Context, now time.Time) error {
 	a.dispatchJobs(ctx, now, byID)
 	a.monitorJobs(ctx, now, byID)
 	a.monitorPruning(ctx)
-	a.monitorDestTests(ctx)
+	a.monitorPointChecks(ctx)
 	if now.Sub(lastRetention) > time.Hour {
 		lastRetention = now
 		a.enforceRetention(ctx, ps)
@@ -846,7 +863,7 @@ func (a *API) dispatchJobs(ctx context.Context, now time.Time, byID map[string]s
 		if j.PolicyID != nil {
 			var ok bool
 			if p, ok = byID[*j.PolicyID]; !ok {
-				_ = a.store.FinishBackupJob(ctx, j.ID, "failed", "", "policy was deleted", nil)
+				_, _ = a.store.FinishBackupJob(ctx, j.ID, "queued", "failed", "", "policy was deleted", nil)
 				continue
 			}
 			if n, _ := a.store.CountActiveForPolicy(ctx, p.ID); n >= p.MaxConcurrent {
@@ -856,10 +873,13 @@ func (a *API) dispatchJobs(ctx context.Context, now time.Time, byID map[string]s
 		params := runParams(j, p)
 		op, err := a.queueBackupOp(ctx, j.ServerID, "backup.run", params, "backup:"+p.Name, "backup-"+j.ID+"-"+strconv.Itoa(j.Attempt))
 		if err != nil {
-			_ = a.store.FinishBackupJob(ctx, j.ID, "failed", "", "could not queue operation: "+err.Error(), nil)
+			_, _ = a.store.FinishBackupJob(ctx, j.ID, "queued", "failed", "", "could not queue operation: "+err.Error(), nil)
 			continue
 		}
-		_ = a.store.StartBackupJob(ctx, j.ID, op.ID)
+		if ok, err := a.store.StartBackupJob(ctx, j.ID, op.ID); err == nil && !ok {
+			// Cancelled between listing and dispatch: stop the operation.
+			_, _ = a.store.RequestCancel(ctx, j.ServerID, op.ID, "backup-engine", map[string]any{"backup_job": j.ID}, now)
+		}
 	}
 }
 
@@ -931,14 +951,18 @@ func (a *API) monitorJobs(ctx context.Context, now time.Time, byID map[string]st
 			if !ok {
 				v = "failed"
 			}
-			_ = a.store.SetRecoveryPointVerification(ctx, j.DestinationID, j.SnapshotID, v)
 			if ok {
-				_ = a.store.FinishBackupJob(ctx, j.ID, "succeeded", "backup uploaded and integrity verified", "", nil)
-				_ = a.store.AddBackupNotification(ctx, j.ID, j.ServerID, "succeeded", "Backup verified: "+p.Name, "")
+				if done, _ := a.store.FinishBackupJob(ctx, j.ID, "verifying", "succeeded", "backup uploaded and integrity verified", "", nil); done {
+					_ = a.store.AddBackupNotification(ctx, j.ID, j.ServerID, "succeeded", "Backup verified: "+p.Name, "")
+				}
 			} else {
-				_ = a.store.FinishBackupJob(ctx, j.ID, "failed", "integrity check failed", op.Error, nil)
-				_ = a.store.AddBackupNotification(ctx, j.ID, j.ServerID, "verify_failed", "Backup integrity check failed: "+p.Name, op.Error)
+				if done, _ := a.store.FinishBackupJob(ctx, j.ID, "verifying", "failed", "integrity check failed", op.Error, nil); done {
+					_ = a.store.AddBackupNotification(ctx, j.ID, j.ServerID, "verify_failed", "Backup integrity check failed: "+p.Name, op.Error)
+				}
 			}
+			// The check covers the whole repository: record it on every
+			// snapshot this job produced (one per database / volume).
+			_ = a.store.SetJobRecoveryPointsVerification(ctx, j.ID, v)
 			continue
 		}
 		if st != operations.Succeeded {
@@ -965,16 +989,22 @@ func (a *API) monitorJobs(ctx context.Context, now time.Time, byID map[string]st
 		if p.VerifyAfter {
 			vop, err := a.queueBackupOp(ctx, j.ServerID, "backup.check", operations.BackupRepoParams{JobID: j.ID, DestinationID: j.DestinationID, ReadDataPercent: 5}, "backup:verify", "verify-"+j.ID)
 			if err == nil {
-				_ = a.store.VerifyBackupJob(ctx, j.ID, vop.ID, total)
+				ok, _ := a.store.VerifyBackupJob(ctx, j.ID, vop.ID, total)
+				if !ok {
+					// Job was cancelled meanwhile: do not leave the check running.
+					_, _ = a.store.RequestCancel(ctx, j.ServerID, vop.ID, "backup-engine", map[string]any{"backup_job": j.ID}, now)
+				}
 				continue
 			}
 		}
-		_ = a.store.FinishBackupJob(ctx, j.ID, "succeeded", "backup uploaded (not yet verified)", "", &total)
+		_, _ = a.store.FinishBackupJob(ctx, j.ID, "running", "succeeded", "backup uploaded (not yet verified)", "", &total)
 	}
 }
 
 func (a *API) failJob(ctx context.Context, j store.BackupJob, p store.BackupPolicy, now time.Time, msg string) {
-	_ = a.store.FinishBackupJob(ctx, j.ID, "failed", "", msg, nil)
+	if done, err := a.store.FinishBackupJob(ctx, j.ID, j.Status, "failed", "", msg, nil); err != nil || !done {
+		return // cancelled or finished elsewhere: no retry, no notification
+	}
 	if j.PolicyID != nil && j.Attempt <= p.MaxRetries {
 		at := now.Add(time.Duration(p.RetryDelayMinutes) * time.Minute)
 		_, _ = a.store.CreateBackupJob(ctx, store.NewBackupJob{PolicyID: *j.PolicyID, ServerID: j.ServerID, DestinationID: j.DestinationID, Kind: j.Kind,
@@ -987,6 +1017,7 @@ func (a *API) failJob(ctx context.Context, j store.BackupJob, p store.BackupPoli
 }
 
 func (a *API) monitorPruning(ctx context.Context) {
+	_ = a.store.ReleaseStalePruneClaims(ctx, 15*time.Minute)
 	ops, err := a.store.PruningOperations(ctx)
 	if err != nil {
 		return
@@ -1002,6 +1033,42 @@ func (a *API) monitorPruning(ctx context.Context) {
 			_ = a.store.AddBackupNotification(ctx, "", srv, "retention", "Retention pruning failed", op.Error)
 		}
 	}
+}
+
+// monitorPointChecks records the outcome of on-demand "Verify" checks on the
+// recovery point each was started for.
+func (a *API) monitorPointChecks(ctx context.Context) {
+	cs, err := a.store.RecoveryPointChecks(ctx)
+	if err != nil {
+		return
+	}
+	for _, c := range cs {
+		op, err := a.store.GetOperation(ctx, c.ServerID, c.OperationID)
+		if errors.Is(err, store.ErrNotFound) {
+			_ = a.store.FinishRecoveryPointCheck(ctx, c.PointID, c.OperationID, "")
+			continue
+		}
+		if err != nil {
+			continue
+		}
+		if v, done := pointCheckOutcome(operations.Status(op.Status)); done {
+			_ = a.store.FinishRecoveryPointCheck(ctx, c.PointID, c.OperationID, v)
+		}
+	}
+}
+
+// pointCheckOutcome maps a check operation status to a verification value.
+// Cancelled or timed-out checks proved nothing, so they leave it unchanged ("").
+func pointCheckOutcome(st operations.Status) (v string, done bool) {
+	switch st {
+	case operations.Succeeded:
+		return "integrity_ok", true
+	case operations.Failed:
+		return "failed", true
+	case operations.Cancelled, operations.TimedOut:
+		return "", true
+	}
+	return "", false
 }
 
 func (a *API) monitorDestTests(ctx context.Context) {
@@ -1045,26 +1112,36 @@ func (a *API) enforceRetention(ctx context.Context, ps []store.BackupPolicy) {
 			for _, id := range plan.Delete {
 				del[id] = true
 			}
-			var ids, snaps []string
+			var ids []string
 			for _, rp := range grp {
 				if del[rp.ID] && !rp.Locked {
 					ids = append(ids, rp.ID)
-					snaps = append(snaps, rp.SnapshotID)
 				}
-			}
-			if len(snaps) == 0 {
-				continue
 			}
 			// The agent accepts at most 500 snapshots per forget; expire the
 			// oldest batch now and the rest on the next retention pass.
-			if len(snaps) > 500 {
-				ids, snaps = ids[:500], snaps[:500]
+			if len(ids) > 500 {
+				ids = ids[:500]
 			}
-			op, err := a.queueBackupOp(ctx, grp[0].ServerID, "backup.forget", operations.BackupForgetParams{DestinationID: grp[0].DestinationID, SnapshotIDs: snaps, Prune: true}, "retention:"+p.Name, "")
-			if err != nil {
+			if len(ids) == 0 {
 				continue
 			}
-			_ = a.store.MarkPruning(ctx, ids, op.ID)
+			// Claim first, atomically: points locked since they were listed
+			// are skipped, and once claimed they can no longer be locked. Only
+			// claimed snapshots are sent to the agent.
+			claim, err := a.store.ClaimForPruning(ctx, ids)
+			if err != nil || len(claim.IDs) == 0 {
+				continue
+			}
+			op, err := a.queueBackupOp(ctx, grp[0].ServerID, "backup.forget", operations.BackupForgetParams{DestinationID: grp[0].DestinationID, SnapshotIDs: claim.SnapshotIDs, Prune: true}, "retention:"+p.Name, "")
+			if err != nil {
+				_ = a.store.ReleasePruneClaim(ctx, claim.IDs)
+				continue
+			}
+			if err := a.store.AttachPruneOperation(ctx, claim.IDs, op.ID); err != nil {
+				_, _ = a.store.RequestCancel(ctx, grp[0].ServerID, op.ID, "backup-engine", map[string]any{"retention": p.ID}, time.Now().UTC())
+				_ = a.store.ReleasePruneClaim(ctx, claim.IDs)
+			}
 		}
 	}
 }

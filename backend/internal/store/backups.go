@@ -453,13 +453,28 @@ func (s *Store) HasPendingJob(ctx context.Context, policyID, serverID, destID st
 	return n > 0, err
 }
 
-func (s *Store) StartBackupJob(ctx context.Context, id, opID string) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE backup_jobs SET status='running',operation_id=$2,started_at=now(),message='dispatched to agent' WHERE id=$1 AND status='queued'`, id, opID)
-	return err
+// affected reports whether an UPDATE changed at least one row.
+func affected(res sql.Result, err error) (bool, error) {
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
 
+// Job status transitions are compare-and-set: each only applies while the job
+// is still in the state the caller observed, so a late engine update can never
+// resurrect a cancelled job or move it on to verification.
+
+// StartBackupJob moves a queued job to running. ok is false when the job is
+// no longer queued (for example it was cancelled meanwhile).
+func (s *Store) StartBackupJob(ctx context.Context, id, opID string) (bool, error) {
+	return affected(s.DB.ExecContext(ctx, `UPDATE backup_jobs SET status='running',operation_id=$2,started_at=now(),message='dispatched to agent' WHERE id=$1 AND status='queued'`, id, opID))
+}
+
+// UpdateBackupJobProgress only touches running jobs.
 func (s *Store) UpdateBackupJobProgress(ctx context.Context, id string, progress int, msg string) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE backup_jobs SET progress=$2,message=$3 WHERE id=$1`, id, progress, truncate(msg, 2000))
+	_, err := s.DB.ExecContext(ctx, `UPDATE backup_jobs SET progress=$2,message=$3 WHERE id=$1 AND status='running'`, id, progress, truncate(msg, 2000))
 	return err
 }
 
@@ -468,20 +483,20 @@ type JobStats struct {
 	FilesNew, FilesTotal, BytesAdded, BytesProc int64
 }
 
-func (s *Store) VerifyBackupJob(ctx context.Context, id, verifyOpID string, st JobStats) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE backup_jobs SET status='verifying',verify_operation_id=$2,snapshot_id=$3,files_new=$4,files_total=$5,
-bytes_added=$6,bytes_processed=$7,progress=90,message='verifying integrity' WHERE id=$1`, id, verifyOpID, st.SnapshotID, st.FilesNew, st.FilesTotal, st.BytesAdded, st.BytesProc)
-	return err
+// VerifyBackupJob moves a running job to verifying.
+func (s *Store) VerifyBackupJob(ctx context.Context, id, verifyOpID string, st JobStats) (bool, error) {
+	return affected(s.DB.ExecContext(ctx, `UPDATE backup_jobs SET status='verifying',verify_operation_id=$2,snapshot_id=$3,files_new=$4,files_total=$5,
+bytes_added=$6,bytes_processed=$7,progress=90,message='verifying integrity' WHERE id=$1 AND status='running'`, id, verifyOpID, st.SnapshotID, st.FilesNew, st.FilesTotal, st.BytesAdded, st.BytesProc))
 }
 
-func (s *Store) FinishBackupJob(ctx context.Context, id, status, msg, errText string, st *JobStats) error {
+// FinishBackupJob moves a job from status `from` to a terminal status. ok is
+// false when the job had already left `from` (cancelled, finished elsewhere).
+func (s *Store) FinishBackupJob(ctx context.Context, id, from, status, msg, errText string, st *JobStats) (bool, error) {
 	if st != nil {
-		_, err := s.DB.ExecContext(ctx, `UPDATE backup_jobs SET status=$2,message=$3,error=$4,progress=100,finished_at=now(),snapshot_id=$5,files_new=$6,
-files_total=$7,bytes_added=$8,bytes_processed=$9 WHERE id=$1`, id, status, truncate(msg, 2000), truncate(errText, 4000), st.SnapshotID, st.FilesNew, st.FilesTotal, st.BytesAdded, st.BytesProc)
-		return err
+		return affected(s.DB.ExecContext(ctx, `UPDATE backup_jobs SET status=$2,message=$3,error=$4,progress=100,finished_at=now(),snapshot_id=$5,files_new=$6,
+files_total=$7,bytes_added=$8,bytes_processed=$9 WHERE id=$1 AND status=$10`, id, status, truncate(msg, 2000), truncate(errText, 4000), st.SnapshotID, st.FilesNew, st.FilesTotal, st.BytesAdded, st.BytesProc, from))
 	}
-	_, err := s.DB.ExecContext(ctx, `UPDATE backup_jobs SET status=$2,message=$3,error=$4,finished_at=now() WHERE id=$1`, id, status, truncate(msg, 2000), truncate(errText, 4000))
-	return err
+	return affected(s.DB.ExecContext(ctx, `UPDATE backup_jobs SET status=$2,message=$3,error=$4,finished_at=now() WHERE id=$1 AND status=$5`, id, status, truncate(msg, 2000), truncate(errText, 4000), from))
 }
 
 // CancelBackupJob cancels a queued/running job and returns its operation ids.
@@ -493,7 +508,10 @@ func (s *Store) CancelBackupJob(ctx context.Context, id, by string) (BackupJob, 
 	if j.Status != "queued" && j.Status != "running" && j.Status != "verifying" {
 		return j, ErrConflict
 	}
-	_, err = s.DB.ExecContext(ctx, `UPDATE backup_jobs SET status='cancelled',message=$2,finished_at=now() WHERE id=$1`, id, "cancelled by "+by)
+	ok, err := affected(s.DB.ExecContext(ctx, `UPDATE backup_jobs SET status='cancelled',message=$2,finished_at=now() WHERE id=$1 AND status IN ('queued','running','verifying')`, id, "cancelled by "+by))
+	if err == nil && !ok {
+		return j, ErrConflict
+	}
 	return j, err
 }
 
@@ -584,28 +602,121 @@ func (s *Store) GetRecoveryPoint(ctx context.Context, id string) (RecoveryPoint,
 	return p, err
 }
 
-func (s *Store) SetRecoveryPointVerification(ctx context.Context, destID, snapshotID, v string) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE backup_recovery_points SET verification=$3,verified_at=now() WHERE destination_id=$1 AND snapshot_id=$2`, destID, snapshotID, v)
+// SetJobRecoveryPointsVerification records a verification outcome on every
+// recovery point a job created (multi-database / multi-volume jobs create
+// one snapshot per target).
+func (s *Store) SetJobRecoveryPointsVerification(ctx context.Context, jobID, v string) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE backup_recovery_points SET verification=$2,verified_at=now() WHERE job_id=$1 AND status<>'pruned'`, jobID, v)
 	return err
 }
 
+// StartRecoveryPointCheck links an on-demand integrity check to its point.
+func (s *Store) StartRecoveryPointCheck(ctx context.Context, id, opID string) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE backup_recovery_points SET verify_operation_id=$2 WHERE id=$1`, id, opID)
+	return err
+}
+
+// PointCheck is an in-flight on-demand check of one recovery point.
+type PointCheck struct{ PointID, ServerID, OperationID string }
+
+func (s *Store) RecoveryPointChecks(ctx context.Context) ([]PointCheck, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT id::text, server_id::text, verify_operation_id::text FROM backup_recovery_points WHERE verify_operation_id IS NOT NULL`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []PointCheck{}
+	for rows.Next() {
+		var c PointCheck
+		if err := rows.Scan(&c.PointID, &c.ServerID, &c.OperationID); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// FinishRecoveryPointCheck clears the link and, when v is non-empty, records
+// the outcome. It only applies while opID is still the point's current check.
+func (s *Store) FinishRecoveryPointCheck(ctx context.Context, id, opID, v string) error {
+	if v == "" {
+		_, err := s.DB.ExecContext(ctx, `UPDATE backup_recovery_points SET verify_operation_id=NULL WHERE id=$1 AND verify_operation_id=$2`, id, opID)
+		return err
+	}
+	_, err := s.DB.ExecContext(ctx, `UPDATE backup_recovery_points SET verification=$3,verified_at=now(),verify_operation_id=NULL WHERE id=$1 AND verify_operation_id=$2`, id, opID, v)
+	return err
+}
+
+// LockRecoveryPoint locks or unlocks a point. Locking is refused with
+// ErrConflict once the point has been claimed for pruning; the status check
+// and the update are one statement, so it cannot race the retention claim.
 func (s *Store) LockRecoveryPoint(ctx context.Context, id string, locked bool, reason, by string) (RecoveryPoint, error) {
 	if !locked {
 		reason, by = "", ""
 	}
-	res, err := s.DB.ExecContext(ctx, `UPDATE backup_recovery_points SET locked=$2,lock_reason=$3,locked_by=$4 WHERE id=$1 AND status<>'pruned'`, id, locked, truncate(reason, 500), by)
+	q := `UPDATE backup_recovery_points SET locked=$2,lock_reason=$3,locked_by=$4 WHERE id=$1 AND status<>'pruned'`
+	if locked {
+		q = `UPDATE backup_recovery_points SET locked=$2,lock_reason=$3,locked_by=$4 WHERE id=$1 AND status='available'`
+	}
+	ok, err := affected(s.DB.ExecContext(ctx, q, id, locked, truncate(reason, 500), by))
 	if err != nil {
 		return RecoveryPoint{}, err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	if !ok {
+		p, gerr := s.GetRecoveryPoint(ctx, id)
+		if gerr == nil && p.Status == "pruning" {
+			return p, ErrConflict
+		}
 		return RecoveryPoint{}, ErrNotFound
 	}
 	return s.GetRecoveryPoint(ctx, id)
 }
 
-// MarkPruning flags points (never locked ones) as being expired by opID.
-func (s *Store) MarkPruning(ctx context.Context, ids []string, opID string) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE backup_recovery_points SET status='pruning',prune_operation_id=$2 WHERE id = ANY($1::uuid[]) AND NOT locked AND status='available'`, pgUUIDArray(ids), opID)
+// PruneClaim is a set of recovery points atomically claimed for deletion.
+type PruneClaim struct {
+	IDs, SnapshotIDs []string
+}
+
+// ClaimForPruning atomically moves the given points from available to
+// pruning, skipping any that are locked (or no longer available) at that
+// instant. Only the returned snapshots may be sent to backup.forget: a lock
+// placed afterwards is refused because the point is no longer available.
+func (s *Store) ClaimForPruning(ctx context.Context, ids []string) (PruneClaim, error) {
+	var c PruneClaim
+	rows, err := s.DB.QueryContext(ctx, `UPDATE backup_recovery_points SET status='pruning',prune_operation_id=NULL,prune_claimed_at=now()
+WHERE id = ANY($1::uuid[]) AND NOT locked AND status='available' RETURNING id::text, snapshot_id`, pgUUIDArray(ids))
+	if err != nil {
+		return c, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, snap string
+		if err := rows.Scan(&id, &snap); err != nil {
+			return c, err
+		}
+		c.IDs = append(c.IDs, id)
+		c.SnapshotIDs = append(c.SnapshotIDs, snap)
+	}
+	return c, rows.Err()
+}
+
+// AttachPruneOperation records the forget operation for claimed points.
+func (s *Store) AttachPruneOperation(ctx context.Context, ids []string, opID string) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE backup_recovery_points SET prune_operation_id=$2 WHERE id = ANY($1::uuid[]) AND status='pruning' AND prune_operation_id IS NULL`, pgUUIDArray(ids), opID)
+	return err
+}
+
+// ReleasePruneClaim returns claimed points to available (queueing failed).
+func (s *Store) ReleasePruneClaim(ctx context.Context, ids []string) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE backup_recovery_points SET status='available',prune_claimed_at=NULL WHERE id = ANY($1::uuid[]) AND status='pruning' AND prune_operation_id IS NULL`, pgUUIDArray(ids))
+	return err
+}
+
+// ReleaseStalePruneClaims frees claims whose operation was never attached
+// (the process stopped between claiming and queueing).
+func (s *Store) ReleaseStalePruneClaims(ctx context.Context, olderThan time.Duration) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE backup_recovery_points SET status='available',prune_claimed_at=NULL
+WHERE status='pruning' AND prune_operation_id IS NULL AND prune_claimed_at < now() - make_interval(secs => $1)`, olderThan.Seconds())
 	return err
 }
 
@@ -628,12 +739,35 @@ func (s *Store) PruningOperations(ctx context.Context) (map[string]string, error
 }
 
 func (s *Store) FinishPruning(ctx context.Context, opID string, ok bool) error {
-	q := `UPDATE backup_recovery_points SET status='available',prune_operation_id=NULL WHERE prune_operation_id=$1 AND status='pruning'`
+	q := `UPDATE backup_recovery_points SET status='available',prune_operation_id=NULL,prune_claimed_at=NULL WHERE prune_operation_id=$1 AND status='pruning'`
 	if ok {
 		q = `UPDATE backup_recovery_points SET status='pruned',pruned_at=now() WHERE prune_operation_id=$1 AND status='pruning'`
 	}
 	_, err := s.DB.ExecContext(ctx, q, opID)
 	return err
+}
+
+// BackupEngineLock is the advisory lock held by whichever process runs a backup engine tick.
+const backupEngineLock = 7_420_710
+
+// WithBackupEngineLock runs fn while holding the backup engine advisory lock,
+// so API replicas and the worker never dispatch or prune concurrently. ran is
+// false when another process holds the lock.
+func (s *Store) WithBackupEngineLock(ctx context.Context, fn func() error) (ran bool, err error) {
+	conn, err := s.DB.Conn(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer conn.Close()
+	var got bool
+	if err := conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock($1)`, backupEngineLock).Scan(&got); err != nil {
+		return false, err
+	}
+	if !got {
+		return false, nil
+	}
+	defer conn.ExecContext(context.Background(), `SELECT pg_advisory_unlock($1)`, backupEngineLock)
+	return true, fn()
 }
 
 // ---------------------------------------------------------------- notifications & stats
