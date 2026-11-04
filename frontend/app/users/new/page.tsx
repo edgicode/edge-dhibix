@@ -117,6 +117,8 @@ export default function NewUser() {
             <select className="input" value={role} onChange={(e) => setRole(e.target.value)}>
               <option value="admin">Administrator</option>
               <option value="super_admin">Super Admin</option>
+              <option value="operator">Operator</option>
+              <option value="viewer">Viewer (Read-Only)</option>
             </select>
           </label>
           <label>

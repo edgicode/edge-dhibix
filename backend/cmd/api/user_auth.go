@@ -255,7 +255,7 @@ func (a *API) createUser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	role := strings.ToLower(strings.TrimSpace(in.Role))
-	if role != "super_admin" && role != "admin" {
+	if role != "super_admin" && role != "admin" && role != "operator" && role != "viewer" {
 		role = "admin"
 	}
 

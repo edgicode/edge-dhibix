@@ -113,12 +113,40 @@ export default function UsersPage() {
                       <span
                         className="pill"
                         style={{
-                          background: u.role === "super_admin" ? "#241838" : "#122a3c",
-                          color: u.role === "super_admin" ? "#d0b0ff" : "#79c0ff",
-                          border: `1px solid ${u.role === "super_admin" ? "#4f3478" : "#214a6e"}`,
+                          background:
+                            u.role === "super_admin"
+                              ? "#241838"
+                              : u.role === "operator"
+                              ? "#142c22"
+                              : u.role === "viewer"
+                              ? "#1b2028"
+                              : "#122a3c",
+                          color:
+                            u.role === "super_admin"
+                              ? "#d0b0ff"
+                              : u.role === "operator"
+                              ? "#56d364"
+                              : u.role === "viewer"
+                              ? "#8b949e"
+                              : "#79c0ff",
+                          border: `1px solid ${
+                            u.role === "super_admin"
+                              ? "#4f3478"
+                              : u.role === "operator"
+                              ? "#238636"
+                              : u.role === "viewer"
+                              ? "#30363d"
+                              : "#214a6e"
+                          }`,
                         }}
                       >
-                        {u.role === "super_admin" ? "Super Admin" : u.role}
+                        {u.role === "super_admin"
+                          ? "Super Admin"
+                          : u.role === "operator"
+                          ? "Operator"
+                          : u.role === "viewer"
+                          ? "Viewer"
+                          : "Administrator"}
                       </span>
                     </td>
                     <td data-label="Password Status">

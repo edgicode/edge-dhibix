@@ -559,7 +559,7 @@ func (a *API) expireOperationsLoop(ctx context.Context) {
 // roles are treated as viewers (fail closed).
 func roleMayRun(role string, d operations.Definition) bool {
 	switch role {
-	case "admin", "operator":
+	case "admin", "operator", "super_admin":
 		return true
 	}
 	return d.ReadOnly

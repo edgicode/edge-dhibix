@@ -209,10 +209,10 @@ func callerRole(r *http.Request) string {
 }
 
 // mayManageSSH: only administrators change credentials or host-key trust.
-func mayManageSSH(role string) bool { return role == "admin" }
+func mayManageSSH(role string) bool { return role == "admin" || role == "super_admin" }
 
 // mayOpenTerminal: administrators and operators may open shells.
-func mayOpenTerminal(role string) bool { return role == "admin" || role == "operator" }
+func mayOpenTerminal(role string) bool { return role == "admin" || role == "operator" || role == "super_admin" }
 
 func (a *API) requireRole(w http.ResponseWriter, r *http.Request, ok func(string) bool) bool {
 	if !ok(callerRole(r)) {
