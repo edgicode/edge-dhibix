@@ -336,9 +336,26 @@ func (a *API) deleteUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if caller := userFromContext(r.Context()); caller != nil && caller.ID == id {
-		writeError(w, http.StatusBadRequest, "cannot delete your own account")
+	target, err := a.store.GetUserByID(r.Context(), id)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "user not found")
 		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "database error")
+		return
+	}
+
+	caller := userFromContext(r.Context())
+	if caller != nil {
+		if caller.ID == id {
+			writeError(w, http.StatusBadRequest, "cannot delete your own account")
+			return
+		}
+		if target.Role == "super_admin" && caller.Role != "super_admin" {
+			writeError(w, http.StatusForbidden, "only super administrators may delete a super administrator")
+			return
+		}
 	}
 
 	_ = a.store.DeleteUserSessions(r.Context(), id)
@@ -352,7 +369,8 @@ func (a *API) deleteUser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	a.audit(r, "user.deleted", "", map[string]any{
-		"user_id": id,
+		"user_id":  id,
+		"username": target.Username,
 	})
 
 	writeJSON(w, http.StatusOK, map[string]any{
