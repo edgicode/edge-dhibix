@@ -90,7 +90,7 @@ func (a *API) listGroups(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) saveGroup(w http.ResponseWriter, r *http.Request) {
-	if !a.requireRole(w, r, mayManageSSH) {
+	if !a.requireRole(w, r, mayManageMaintenance) {
 		return
 	}
 	var in struct {
@@ -126,7 +126,7 @@ func (a *API) saveGroup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) deleteGroup(w http.ResponseWriter, r *http.Request) {
-	if !a.requireRole(w, r, mayManageSSH) {
+	if !a.requireRole(w, r, mayManageMaintenance) {
 		return
 	}
 	id := chi.URLParam(r, "gid")
@@ -302,7 +302,7 @@ func (a *API) previewWindow(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) saveWindow(w http.ResponseWriter, r *http.Request) {
-	if !a.requireRole(w, r, mayManageSSH) {
+	if !a.requireRole(w, r, mayManageMaintenance) {
 		return
 	}
 	var in windowInput
@@ -336,7 +336,7 @@ func (a *API) saveWindow(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) cancelWindow(w http.ResponseWriter, r *http.Request) {
-	if !a.requireRole(w, r, mayManageSSH) {
+	if !a.requireRole(w, r, mayManageMaintenance) {
 		return
 	}
 	id := chi.URLParam(r, "wid")
@@ -358,7 +358,7 @@ func (a *API) cancelWindow(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) deleteWindow(w http.ResponseWriter, r *http.Request) {
-	if !a.requireRole(w, r, mayManageSSH) {
+	if !a.requireRole(w, r, mayManageMaintenance) {
 		return
 	}
 	id := chi.URLParam(r, "wid")
@@ -408,7 +408,7 @@ func (a *API) getRun(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) abortRun(w http.ResponseWriter, r *http.Request) {
-	if !a.requireRole(w, r, mayManageSSH) {
+	if !a.requireRole(w, r, mayManageMaintenance) {
 		return
 	}
 	run, err := a.store.GetRun(r.Context(), chi.URLParam(r, "rid"))
@@ -762,3 +762,6 @@ func trimMsg(s string) string {
 	}
 	return s
 }
+
+// mayManageMaintenance: administrators schedule and abort maintenance.
+func mayManageMaintenance(role string) bool { return role == "admin" || role == "super_admin" }

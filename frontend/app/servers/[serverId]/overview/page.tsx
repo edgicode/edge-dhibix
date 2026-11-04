@@ -63,6 +63,13 @@ export default function ServerOverview({ params }: { params: Promise<{ serverId:
                 </div>
               </div>
 
+              {s.in_maintenance && (
+                <div className="auth-banner" style={{ margin: "0 0 16px" }}>
+                  <AlertCircle size={16} />
+                  <span>This server is in a maintenance window. Alerts are paused and reboots or brief outages are expected.</span>
+                </div>
+              )}
+
               <FreshnessBanner live={live} />
               <SSHFallbackCard serverId={serverId} />
 

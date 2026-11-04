@@ -1,7 +1,7 @@
 import { getStoredToken, clearStoredAuth } from "./auth";
 export const API_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080").replace(/\/$/, "");
 export type ServerStatus = "pending" | "online" | "stale" | "offline" | "disconnected";
-export type Server = { id:string; name:string; kind:string; host:string; os:string; status:ServerStatus|string; last_seen?:string; created_at:string; hostname?:string; kernel?:string; arch?:string; cpu_model?:string; logical_cores?:number; memory_total_bytes?:number; boot_time?:string; agent_version?:string; last_collected_at?:string; heartbeat_age_seconds?:number; agent_disconnected?:boolean };
+export type Server = { id:string; name:string; kind:string; host:string; os:string; status:ServerStatus|string; last_seen?:string; created_at:string; hostname?:string; kernel?:string; arch?:string; cpu_model?:string; logical_cores?:number; memory_total_bytes?:number; boot_time?:string; agent_version?:string; last_collected_at?:string; heartbeat_age_seconds?:number; agent_disconnected?:boolean; in_maintenance?:boolean };
 export async function api<T>(path:string, init?:RequestInit):Promise<T> {
   const token = typeof window !== "undefined" ? getStoredToken() : null;
   const headers: Record<string, string> = {

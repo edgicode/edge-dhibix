@@ -408,8 +408,12 @@ func (s *Store) StartRun(ctx context.Context, w MaintenanceWindow, occStart, occ
 	}
 	idx := map[string]int{}
 	for _, st := range steps {
+		params := string(st.Params)
+		if strings.TrimSpace(params) == "" || params == "null" {
+			params = "{}"
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO maintenance_run_steps(id,run_id,server_id,step_index,kind,label,operation_type,params) VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb)`,
-			uuid.NewString(), id, st.ServerID, idx[st.ServerID], st.Kind, st.Label, st.OperationType, string(st.Params)); err != nil {
+			uuid.NewString(), id, st.ServerID, idx[st.ServerID], st.Kind, st.Label, st.OperationType, params); err != nil {
 			return "", false, err
 		}
 		idx[st.ServerID]++

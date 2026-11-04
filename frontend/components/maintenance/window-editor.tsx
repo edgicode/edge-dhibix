@@ -82,8 +82,7 @@ export function WindowEditor({ window: w, servers, groups, presetServer, onClose
       onClose();
     } catch (e) {
       const m = errMsg(e);
-      if (m.includes("destructive")) setConfirmDestructive(false);
-      setError(m);
+      setError(m.includes("destructive") ? "This plan includes destructive steps. Tick the confirmation box below, then save again." : m);
     } finally { setBusy(false); }
   };
 
