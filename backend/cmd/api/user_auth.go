@@ -328,11 +328,140 @@ func (a *API) getUser(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, u)
 }
 
+type updateUserRequest struct {
+	Username           *string `json:"username"`
+	Email              *string `json:"email"`
+	GivenName          *string `json:"given_name"`
+	Surname            *string `json:"surname"`
+	Role               *string `json:"role"`
+	Password           *string `json:"password"`
+	MustChangePassword *bool   `json:"must_change_password"`
+}
+
+// updateUser modifies an existing administrator account.
+func (a *API) updateUser(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if id == "" {
+		writeError(w, http.StatusBadRequest, "user id is required")
+		return
+	}
+
+	var in updateUserRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	target, err := a.store.GetUserByID(r.Context(), id)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "user not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "database error")
+		return
+	}
+
+	caller := userFromContext(r.Context())
+	if caller != nil {
+		if target.Role == "super_admin" && caller.Role != "super_admin" && caller.ID != target.ID {
+			writeError(w, http.StatusForbidden, "only super administrators may edit a super administrator")
+			return
+		}
+	}
+
+	if in.Username != nil {
+		cleanUsername := strings.ToLower(strings.TrimSpace(*in.Username))
+		if cleanUsername == "" {
+			writeError(w, http.StatusBadRequest, "username cannot be empty")
+			return
+		}
+		if cleanUsername != strings.ToLower(target.Username) {
+			if existing, err := a.store.GetUserByUsername(r.Context(), cleanUsername); err == nil && existing != nil && existing.ID != target.ID {
+				writeError(w, http.StatusConflict, "a user with this username already exists")
+				return
+			}
+			target.Username = cleanUsername
+		}
+	}
+
+	if in.Email != nil {
+		cleanEmail := strings.ToLower(strings.TrimSpace(*in.Email))
+		if cleanEmail == "" {
+			writeError(w, http.StatusBadRequest, "email cannot be empty")
+			return
+		}
+		target.Email = cleanEmail
+	}
+
+	if in.GivenName != nil {
+		target.GivenName = strings.TrimSpace(*in.GivenName)
+	}
+
+	if in.Surname != nil {
+		target.Surname = strings.TrimSpace(*in.Surname)
+	}
+
+	if in.Role != nil {
+		role := strings.ToLower(strings.TrimSpace(*in.Role))
+		if role != "super_admin" && role != "admin" && role != "operator" && role != "viewer" {
+			role = "admin"
+		}
+		if role == "super_admin" && caller != nil && caller.Role != "super_admin" {
+			writeError(w, http.StatusForbidden, "only super administrators may grant super administrator role")
+			return
+		}
+		target.Role = role
+	}
+
+	if in.Password != nil && strings.TrimSpace(*in.Password) != "" {
+		if len(*in.Password) < 8 {
+			writeError(w, http.StatusBadRequest, "password must be at least 8 characters")
+			return
+		}
+		hash, err := bcrypt.GenerateFromPassword([]byte(*in.Password), bcrypt.DefaultCost)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to hash password")
+			return
+		}
+		target.PasswordHash = string(hash)
+	}
+
+	if in.MustChangePassword != nil {
+		target.MustChangePassword = *in.MustChangePassword
+	}
+
+	target.UpdatedAt = time.Now().UTC()
+
+	if err := a.store.UpdateUser(r.Context(), target); err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "unique") {
+			writeError(w, http.StatusConflict, "username or email already in use")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to update user: "+err.Error())
+		return
+	}
+
+	a.audit(r, "user.updated", "", map[string]any{
+		"user_id":  target.ID,
+		"username": target.Username,
+		"email":    target.Email,
+		"role":     target.Role,
+	})
+
+	writeJSON(w, http.StatusOK, target)
+}
+
 // deleteUser removes a user account and invalidates their active sessions.
 func (a *API) deleteUser(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	if id == "" {
 		writeError(w, http.StatusBadRequest, "user id is required")
+		return
+	}
+
+	if strings.EqualFold(id, store.ProtectedUserID) {
+		writeError(w, http.StatusForbidden, "user "+store.ProtectedUserID+" is protected and cannot be deleted")
 		return
 	}
 

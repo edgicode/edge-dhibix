@@ -227,8 +227,34 @@ func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
 	return out, rows.Err()
 }
 
+// ProtectedUserID defines the immutable root system account that can never be deleted.
+const ProtectedUserID = "149f8e7c-1325-48b5-92b2-a633e63593ff"
+
+// UpdateUser updates an existing user record.
+func (s *Store) UpdateUser(ctx context.Context, u *User) error {
+	res, err := s.DB.ExecContext(ctx, `
+		UPDATE users
+		SET username = $1, email = $2, password_hash = $3, given_name = $4, surname = $5, role = $6, must_change_password = $7, updated_at = $8
+		WHERE id = $9
+	`, u.Username, u.Email, u.PasswordHash, u.GivenName, u.Surname, u.Role, u.MustChangePassword, u.UpdatedAt, u.ID)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // DeleteUser removes a user record from the database.
 func (s *Store) DeleteUser(ctx context.Context, id string) error {
+	if strings.EqualFold(id, ProtectedUserID) {
+		return errors.New("user " + ProtectedUserID + " is protected and cannot be deleted")
+	}
 	res, err := s.DB.ExecContext(ctx, "DELETE FROM users WHERE id = $1", id)
 	if err != nil {
 		return err

@@ -169,9 +169,29 @@ Body:
 `GET /api/v1/users/{id}`
 Header: `Authorization: Bearer <token>`
 
+### Update User
+`PUT /api/v1/users/{id}`
+`PATCH /api/v1/users/{id}`
+Header: `Authorization: Bearer <token>`
+
+Body:
+```json
+{
+  "username": "jdoe",
+  "email": "jdoe@example.com",
+  "given_name": "John",
+  "surname": "Doe",
+  "role": "admin",
+  "password": "newpassword123",
+  "must_change_password": false
+}
+```
+
 ### Delete User
 `DELETE /api/v1/users/{id}`
 Header: `Authorization: Bearer <token>`
+
+> **Note:** User `149f8e7c-1325-48b5-92b2-a633e63593ff` is a protected system account and can never be deleted. Deletion requests will return `403 Forbidden`.
 
 
 ## Operations (Phase 1)

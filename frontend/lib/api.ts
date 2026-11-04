@@ -66,7 +66,22 @@ export type CreateUserPayload = {
 export const listUsers = () => api<SystemUser[]>("/users");
 export const createUser = (u: CreateUserPayload) =>
   api<SystemUser>("/users", { method: "POST", body: JSON.stringify(u) });
+export type UpdateUserPayload = {
+  username?: string;
+  email?: string;
+  given_name?: string;
+  surname?: string;
+  role?: string;
+  password?: string;
+  must_change_password?: boolean;
+};
+
 export const getUser = (id: string) => api<SystemUser>("/users/" + encodeURIComponent(id));
+export const updateUser = (id: string, u: UpdateUserPayload) =>
+  api<SystemUser>("/users/" + encodeURIComponent(id), {
+    method: "PUT",
+    body: JSON.stringify(u),
+  });
 export const deleteUser = (id: string) =>
   api<{ status: string; message: string }>("/users/" + encodeURIComponent(id), { method: "DELETE" });
 

@@ -14,6 +14,8 @@ import {
   RefreshCw,
   AlertCircle,
   Trash2,
+  Pencil,
+  Shield,
 } from "lucide-react";
 
 interface SystemUser {
@@ -26,6 +28,9 @@ interface SystemUser {
   must_change_password: boolean;
   created_at: string;
 }
+
+const PROTECTED_USER_ID = "149f8e7c-1325-48b5-92b2-a633e63593ff";
+const isProtectedUser = (id: string) => id.toLowerCase() === PROTECTED_USER_ID.toLowerCase();
 
 export default function UsersPage() {
   const { user: currentUser } = useAuth();
@@ -56,6 +61,10 @@ export default function UsersPage() {
     Boolean(currentUser && (currentUser.id === u.id || currentUser.username.toLowerCase() === u.username.toLowerCase()));
 
   const promptDelete = (u: SystemUser) => {
+    if (isProtectedUser(u.id)) {
+      setError("This user is protected and can never be deleted.");
+      return;
+    }
     if (isSelf(u)) {
       setError("You cannot delete your own active administrator account.");
       return;
@@ -150,9 +159,30 @@ export default function UsersPage() {
                   return (
                     <tr key={u.id}>
                       <td data-label="Administrator">
-                        <span className="mono wrap-anywhere" style={{ fontSize: 12 }}>
-                          {u.id}
-                        </span>
+                        <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                          <span className="mono wrap-anywhere" style={{ fontSize: 12 }}>
+                            {u.id}
+                          </span>
+                          {isProtectedUser(u.id) && (
+                            <span
+                              className="pill"
+                              style={{
+                                background: "#122a3c",
+                                color: "#79c0ff",
+                                border: "1px solid #214a6e",
+                                fontSize: 10,
+                                padding: "2px 6px",
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: 3,
+                              }}
+                              title="Protected system user (cannot be deleted)"
+                            >
+                              <Shield size={10} />
+                              Protected
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td data-label="Name">
                         <strong>
@@ -229,27 +259,50 @@ export default function UsersPage() {
                         {new Date(u.created_at).toLocaleString()}
                       </td>
                       <td data-label="Actions" style={{ textAlign: "right" }}>
-                        <button
-                          type="button"
-                          className="btn secondary touch"
-                          onClick={() => promptDelete(u)}
-                          disabled={self}
-                          title={self ? "You cannot delete your own account" : `Delete @${u.username}`}
-                          style={{
-                            padding: "4px 9px",
-                            fontSize: 12,
-                            color: self ? undefined : "#ff7b89",
-                            borderColor: self ? undefined : "#571c24",
-                            opacity: self ? 0.35 : 1,
-                            cursor: self ? "not-allowed" : "pointer",
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: 4,
-                          }}
-                        >
-                          <Trash2 size={13} />
-                          Delete
-                        </button>
+                        <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                          <Link
+                            href={`/users/${u.id}/edit`}
+                            className="btn secondary touch"
+                            title={`Edit @${u.username}`}
+                            style={{
+                              padding: "4px 9px",
+                              fontSize: 12,
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: 4,
+                            }}
+                          >
+                            <Pencil size={13} />
+                            Edit
+                          </Link>
+                          <button
+                            type="button"
+                            className="btn secondary touch"
+                            onClick={() => promptDelete(u)}
+                            disabled={self || isProtectedUser(u.id)}
+                            title={
+                              isProtectedUser(u.id)
+                                ? "This protected user can never be deleted"
+                                : self
+                                ? "You cannot delete your own account"
+                                : `Delete @${u.username}`
+                            }
+                            style={{
+                              padding: "4px 9px",
+                              fontSize: 12,
+                              color: self || isProtectedUser(u.id) ? undefined : "#ff7b89",
+                              borderColor: self || isProtectedUser(u.id) ? undefined : "#571c24",
+                              opacity: self || isProtectedUser(u.id) ? 0.35 : 1,
+                              cursor: self || isProtectedUser(u.id) ? "not-allowed" : "pointer",
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: 4,
+                            }}
+                          >
+                            <Trash2 size={13} />
+                            Delete
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );

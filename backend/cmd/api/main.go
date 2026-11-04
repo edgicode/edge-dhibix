@@ -220,6 +220,8 @@ func (a *API) routes() http.Handler {
 			r.Get("/users", a.listUsers)
 			r.Post("/users", a.createUser)
 			r.Get("/users/{id}", a.getUser)
+			r.Put("/users/{id}", a.updateUser)
+			r.Patch("/users/{id}", a.updateUser)
 			r.Delete("/users/{id}", a.deleteUser)
 		})
 
