@@ -3,7 +3,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   Activity, AlertTriangle, ArrowLeft, Boxes, Container, DatabaseBackup, FolderOpen, Gauge, HardDrive,
-  HeartPulse, LayoutDashboard, ListTree, Network, ScrollText, Server, Settings, ShieldCheck, SquareTerminal, Users, Cog, Package,
+  HeartPulse, LayoutDashboard, ListTree, Network, ScrollText, Server, Settings, ShieldCheck, SquareTerminal, Users, Cog, Package, Wrench,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
@@ -15,6 +15,7 @@ const globalItems: NavItem[] = [
   { label: "Servers", href: "/servers", icon: Server },
   { label: "Monitoring", href: "/monitoring", icon: Activity },
   { label: "Alerts", href: "/alerts", icon: AlertTriangle },
+  { label: "Maintenance", href: "/maintenance", icon: Wrench },
   { label: "Activity", href: "/activity", icon: ScrollText },
   { label: "Users", href: "/users", icon: Users },
   { label: "Settings", href: "/settings", icon: Settings },
@@ -35,6 +36,7 @@ const serverSections: { slug: string; label: string; title: string; icon: Lucide
   { slug: "packages", label: "Packages", title: "Its packages and updates", icon: Package },
   { slug: "security", label: "Security", title: "Its security configuration", icon: ShieldCheck },
   { slug: "monitoring", label: "Monitoring", title: "Its individual metrics", icon: Gauge },
+  { slug: "maintenance", label: "Maintenance", title: "Its scheduled maintenance", icon: Wrench },
   { slug: "backups", label: "Backups", title: "Its backups", icon: DatabaseBackup },
   { slug: "settings", label: "Settings", title: "Server settings", icon: Settings },
 ];

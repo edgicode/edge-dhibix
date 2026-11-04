@@ -1,7 +1,7 @@
 import { getStoredToken, clearStoredAuth } from "./auth";
 export const API_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080").replace(/\/$/, "");
 export type ServerStatus = "pending" | "online" | "stale" | "offline" | "disconnected";
-export type Server = { id:string; name:string; kind:string; host:string; os:string; status:ServerStatus|string; last_seen?:string; created_at:string; hostname?:string; kernel?:string; arch?:string; cpu_model?:string; logical_cores?:number; memory_total_bytes?:number; boot_time?:string; agent_version?:string; last_collected_at?:string; heartbeat_age_seconds?:number; agent_disconnected?:boolean };
+export type Server = { id:string; name:string; kind:string; host:string; os:string; status:ServerStatus|string; last_seen?:string; created_at:string; hostname?:string; kernel?:string; arch?:string; cpu_model?:string; logical_cores?:number; memory_total_bytes?:number; boot_time?:string; agent_version?:string; last_collected_at?:string; heartbeat_age_seconds?:number; agent_disconnected?:boolean; in_maintenance?:boolean };
 export async function api<T>(path:string, init?:RequestInit):Promise<T> {
   const token = typeof window !== "undefined" ? getStoredToken() : null;
   const headers: Record<string, string> = {
@@ -521,3 +521,38 @@ export const firewallDeleteRule = (id:string, ruleId:string, override = false) =
   executeOperation(id, "firewall.delete_rule", { id: ruleId, override: override || undefined }, { confirm: true, timeoutMs: 10 * 60_000 });
 export const firewallToggle = (id:string, enabled:boolean, override = false) =>
   executeOperation(id, "firewall.toggle", { enabled, override: override || undefined }, { confirm: true, timeoutMs: 10 * 60_000 });
+
+// ---------------------------------------------------------------- Phase 6: maintenance
+export type MaintStep = { kind:string; unit?:string; image?:string; container?:string; packages?:string[]; journal_days?:number; docker_prune?:boolean; operation?:string; params?:unknown; note?:string };
+export type MaintKind = { kind:string; title:string; description:string; available:boolean; reason?:string };
+export type Occurrence = { start:string; end:string };
+export type MaintenanceWindow = { id:string; title:string; description:string; procedure:string; timezone:string; starts_at:string; ends_at:string;
+  recurrence:"none"|"daily"|"weekly"|"monthly"|string; recurrence_until?:string; server_ids:string[]; group_ids:string[]; responsible:string[];
+  steps:MaintStep[]; suppress_alerts:boolean; notify_before_minutes:number; status:string; created_by:string; created_at:string; updated_at:string; next_occurrence?:Occurrence };
+export type MaintenanceRun = { id:string; window_id:string; window_title:string; occurrence_start:string; occurrence_end:string; status:string;
+  server_ids:string[]; suppress_alerts:boolean; message:string; started_at:string; finished_at?:string };
+export type MaintRunStep = { id:string; run_id:string; server_id:string; step_index:number; kind:string; label:string; operation_type:string;
+  operation_id?:string; status:string; message:string; started_at?:string; finished_at?:string };
+export type ServerGroup = { id:string; name:string; description:string; server_ids:string[] };
+export type MaintNotification = { id:string; window_id:string; run_id?:string; kind:string; title:string; message:string; recipients:string[]; created_at:string; read_at?:string };
+export type WindowInput = { title:string; description:string; procedure:string; timezone:string; start:string; end:string; recurrence:string; until:string;
+  server_ids:string[]; group_ids:string[]; responsible:string[]; steps:MaintStep[]; suppress_alerts:boolean; notify_before_minutes:number; confirm?:boolean };
+const j = (b:unknown) => ({ method:"POST", body:JSON.stringify(b) });
+export const maint = {
+  kinds: () => api<{kinds:MaintKind[]}>("/maintenance/kinds"),
+  windows: (status="") => api<{windows:MaintenanceWindow[]}>(`/maintenance/windows${status?`?status=${status}`:""}`),
+  window: (id:string) => api<{window:MaintenanceWindow; targets:string[]; runs:MaintenanceRun[]; upcoming:Occurrence[]}>(`/maintenance/windows/${id}`),
+  preview: (w:WindowInput) => api<{occurrences:Occurrence[]; targets:string[]; actions:{label:string;type:string}[]}>("/maintenance/preview", j(w)),
+  save: (w:WindowInput, id?:string) => api<MaintenanceWindow>(id?`/maintenance/windows/${id}`:"/maintenance/windows", { method:id?"PUT":"POST", body:JSON.stringify(w) }),
+  cancel: (id:string) => api(`/maintenance/windows/${id}/cancel`, j({})),
+  remove: (id:string) => api(`/maintenance/windows/${id}`, { method:"DELETE" }),
+  runs: (q:Record<string,string>={}) => api<{runs:MaintenanceRun[]}>(`/maintenance/runs?${new URLSearchParams(q)}`),
+  run: (id:string) => api<{run:MaintenanceRun; steps:MaintRunStep[]}>(`/maintenance/runs/${id}`),
+  abort: (id:string) => api(`/maintenance/runs/${id}/abort`, j({})),
+  notifications: (unread=false) => api<{notifications:MaintNotification[]}>(`/maintenance/notifications${unread?"?unread=true":""}`),
+  markRead: (ids:string[]) => api("/maintenance/notifications/read", j({ ids })),
+  groups: () => api<{groups:ServerGroup[]}>("/server-groups"),
+  saveGroup: (g:{name:string;description:string;server_ids:string[]}, id?:string) => api<ServerGroup>(id?`/server-groups/${id}`:"/server-groups", { method:id?"PUT":"POST", body:JSON.stringify(g) }),
+  removeGroup: (id:string) => api(`/server-groups/${id}`, { method:"DELETE" }),
+  forServer: (id:string) => api<{in_maintenance:boolean; active:MaintenanceRun[]; upcoming:{window_id:string;title:string;next:Occurrence}[]; history:MaintenanceRun[]}>(`/servers/${id}/maintenance`),
+};

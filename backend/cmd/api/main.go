@@ -52,6 +52,22 @@ type Server struct {
 	HeartbeatAgeSeconds *int64 `json:"heartbeat_age_seconds,omitempty"`
 	// AgentDisconnected is true when the agent credential has been revoked.
 	AgentDisconnected bool `json:"agent_disconnected"`
+	// InMaintenance is true while an alert-suppressing maintenance run covers this server.
+	InMaintenance bool `json:"in_maintenance"`
+}
+
+// markMaintenance flags servers covered by an active maintenance run. Failures are non-fatal.
+func (a *API) markMaintenance(r *http.Request, servers []Server) {
+	if a.store == nil || len(servers) == 0 {
+		return
+	}
+	m, err := a.store.ServersInMaintenance(r.Context())
+	if err != nil {
+		return
+	}
+	for i := range servers {
+		servers[i].InMaintenance = m[servers[i].ID]
+	}
 }
 
 const serverCols = `id,name,kind,host,os,last_seen,created_at,hostname,kernel,arch,cpu_model,logical_cores,memory_total_bytes,boot_time,agent_version,last_collected_at,(agent_token_hash IS NULL AND agent_token_revoked_at IS NOT NULL)`
@@ -169,6 +185,7 @@ func main() {
 		go api.maintenanceLoop(context.Background())
 		go api.expireOperationsLoop(context.Background())
 		go api.trackReboots(context.Background())
+		go api.maintenanceEngine(context.Background())
 	}
 
 	// Cross-replica live updates via PostgreSQL LISTEN/NOTIFY. Disable with
@@ -250,6 +267,7 @@ func (a *API) routes() http.Handler {
 			a.operationRoutes(r)
 			a.settingsRoutes(r)
 			a.terminalRoutes(r)
+			a.maintenanceRoutes(r)
 		})
 	})
 	return r
@@ -308,6 +326,7 @@ func (a *API) listServers(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, s)
 	}
+	a.markMaintenance(r, out)
 	writeJSON(w, 200, out)
 }
 
@@ -346,6 +365,9 @@ func (a *API) getServer(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "database error")
 		return
 	}
+	one := []Server{s}
+	a.markMaintenance(r, one)
+	s = one[0]
 	writeJSON(w, 200, s)
 }
 

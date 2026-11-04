@@ -137,6 +137,7 @@ export default function Dashboard() {
                         >
                           {statusInfo(s.status).label}
                         </span>
+                        {s.in_maintenance && <span className="pill pill-warn" style={{ marginLeft: 8 }}>In maintenance</span>}
                       </td>
                       <td className="row-action">
                         <Link className="btn secondary touch" href={`/servers/${s.id}/overview`}>
