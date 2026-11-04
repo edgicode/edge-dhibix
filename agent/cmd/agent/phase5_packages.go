@@ -147,10 +147,10 @@ func runPackageCheckUpdates(ctx context.Context, cfg Config, _ json.RawMessage, 
 	switch mgr {
 	case "apt-get":
 		progress(20, "refreshing package lists")
-		if _, err := runFixed(ctx, "apt-get", "update", "-qq"); err != nil {
+		if _, err := runPriv(ctx, "apt-get", "update", "-qq"); err != nil {
 			return opResult{}, err
 		}
-		out, err := runFixed(ctx, "apt", "list", "--upgradable")
+		out, err := runPriv(ctx, "apt", "list", "--upgradable")
 		if err != nil {
 			return opResult{}, err
 		}
@@ -163,9 +163,9 @@ func runPackageCheckUpdates(ctx context.Context, cfg Config, _ json.RawMessage, 
 		}
 	case "dnf", "yum":
 		progress(20, "checking repositories")
-		out, _ := runFixed(ctx, mgr, "-q", "check-update") // exits 100 when updates exist
+		out, _ := runPriv(ctx, mgr, "-q", "check-update") // exits 100 when updates exist
 		sec := map[string]bool{}
-		if so, err := runFixed(ctx, mgr, "-q", "updateinfo", "list", "security"); err == nil {
+		if so, err := runPriv(ctx, mgr, "-q", "updateinfo", "list", "security"); err == nil {
 			for _, l := range strings.Split(string(so), "\n") {
 				f := strings.Fields(l)
 				if len(f) >= 3 {
@@ -185,12 +185,12 @@ func runPackageCheckUpdates(ctx context.Context, cfg Config, _ json.RawMessage, 
 			updates = append(updates, pkgUpdate{Name: name, Available: f[1], Repository: f[2], Security: sec[name]})
 		}
 	case "zypper":
-		out, err := runFixed(ctx, "zypper", "--non-interactive", "--quiet", "list-updates")
+		out, err := runPriv(ctx, "zypper", "--non-interactive", "--quiet", "list-updates")
 		if err != nil {
 			return opResult{}, err
 		}
 		sec := map[string]bool{}
-		if so, err := runFixed(ctx, "zypper", "--non-interactive", "--quiet", "list-patches", "--category", "security"); err == nil {
+		if so, err := runPriv(ctx, "zypper", "--non-interactive", "--quiet", "list-patches", "--category", "security"); err == nil {
 			_ = so // patches are not per-package; keep flag off unless names match
 		}
 		for _, l := range strings.Split(string(out), "\n") {
@@ -313,7 +313,7 @@ func runPkgChange(ctx context.Context, params json.RawMessage, verb string, allo
 		return opResult{}, err
 	}
 	progress(10, verb+" running")
-	out, err := runFixedEnv(ctx, []string{"DEBIAN_FRONTEND=noninteractive"}, mgr, pkgCmd(mgr, verb, p)...)
+	out, err := privExec(ctx, privOpts{Env: []string{"DEBIAN_FRONTEND=noninteractive"}, Combined: true}, mgr, pkgCmd(mgr, verb, p)...)
 	if err != nil {
 		return opResult{Output: limit(string(out), maxOutput)}, err
 	}
@@ -331,29 +331,4 @@ func runPackageRemove(ctx context.Context, cfg Config, params json.RawMessage, p
 
 func runPackageUpgrade(ctx context.Context, cfg Config, params json.RawMessage, pr progressFn) (opResult, error) {
 	return runPkgChange(ctx, params, "upgrade", true, false, pr)
-}
-
-// runFixedEnv is runFixed with extra environment variables.
-func runFixedEnv(ctx context.Context, extra []string, name string, args ...string) ([]byte, error) {
-	bin, err := exec.LookPath(name)
-	if err != nil {
-		return nil, fmt.Errorf("%s is not available to the agent on this server", name)
-	}
-	cmd := exec.CommandContext(ctx, bin, args...)
-	cmd.Env = append([]string{"LANG=C", "LC_ALL=C", "PATH=/usr/sbin:/usr/bin:/sbin:/bin"}, extra...)
-	out, err := cmd.CombinedOutput()
-	if ctx.Err() != nil {
-		return out, ctx.Err()
-	}
-	if err != nil {
-		tail := strings.TrimSpace(string(out))
-		if len(tail) > 2000 {
-			tail = tail[len(tail)-2000:]
-		}
-		if tail == "" {
-			tail = err.Error()
-		}
-		return out, &cmdError{msg: tail, err: err}
-	}
-	return out, nil
 }

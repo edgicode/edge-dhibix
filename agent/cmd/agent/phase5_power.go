@@ -69,9 +69,11 @@ func schedulePower(ctx context.Context, params json.RawMessage, flag, systemctlV
 			// Detach slightly so the result is reported before the host stops.
 			go func() {
 				time.Sleep(3 * time.Second)
-				_, _ = runFixed(context.Background(), "shutdown", flag, "now", msg)
+				bctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+				defer cancel()
+				_, _ = runPriv(bctx, "shutdown", flag, "now", msg)
 			}()
-		} else if _, err := runFixed(ctx, "shutdown", flag, when, msg); err != nil {
+		} else if _, err := runPriv(ctx, "shutdown", flag, when, msg); err != nil {
 			return opResult{}, err
 		}
 	} else if _, err := exec.LookPath("systemctl"); err == nil {
@@ -80,7 +82,9 @@ func schedulePower(ctx context.Context, params json.RawMessage, flag, systemctlV
 		}
 		go func() {
 			time.Sleep(3 * time.Second)
-			_, _ = runFixed(context.Background(), "systemctl", systemctlVerb)
+			bctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			_, _ = runPriv(bctx, "systemctl", systemctlVerb)
 		}()
 	} else {
 		return opResult{}, errors.New("neither shutdown nor systemctl is available")
@@ -92,7 +96,7 @@ func schedulePower(ctx context.Context, params json.RawMessage, flag, systemctlV
 }
 
 func runSystemCancelShutdown(ctx context.Context, cfg Config, params json.RawMessage, _ progressFn) (opResult, error) {
-	if _, err := runFixed(ctx, "shutdown", "-c", "Cancelled from Edgicode Server Admin"); err != nil {
+	if _, err := runPriv(ctx, "shutdown", "-c", "Cancelled from Edgicode Server Admin"); err != nil {
 		return opResult{}, err
 	}
 	return opResult{Output: "scheduled shutdown cancelled", Result: map[string]any{"cancelled": true}}, nil
@@ -104,7 +108,11 @@ func runAgentRestart(ctx context.Context, cfg Config, params json.RawMessage, _ 
 	}
 	go func() {
 		time.Sleep(2 * time.Second)
-		_, _ = runFixed(context.Background(), "systemctl", "restart", "edgicode-agent")
+		// Through the helper the restart runs in its own unit, so it is not
+		// killed together with the agent's control group.
+		bctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		_, _ = runPriv(bctx, "systemctl", "restart", "edgicode-agent")
 	}()
 	return opResult{Output: "agent restart scheduled", Result: map[string]any{"restarting": true}}, nil
 }

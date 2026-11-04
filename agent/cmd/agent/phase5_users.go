@@ -283,7 +283,7 @@ func runUserCreate(ctx context.Context, cfg Config, params json.RawMessage, prog
 	}
 	args = append(args, "--", p.Username)
 	progress(30, "creating account")
-	if _, err := runFixed(ctx, "useradd", args...); err != nil {
+	if _, err := runPriv(ctx, "useradd", args...); err != nil {
 		return opResult{}, fmt.Errorf("useradd failed: %v", err)
 	}
 	if p.SSHKey != "" {
@@ -295,6 +295,10 @@ func runUserCreate(ctx context.Context, cfg Config, params json.RawMessage, prog
 	return opResult{Output: "user " + p.Username + " created", Result: map[string]any{"username": p.Username, "created": true}}, nil
 }
 
+// installAuthorizedKey writes ~/.ssh/authorized_keys for a freshly created
+// user. The commands run as that user (not root) through the privileged
+// helper, so a symlink planted in the home directory can only ever point the
+// write at files the user already owns.
 func installAuthorizedKey(ctx context.Context, cfg Config, name, key string) error {
 	us, err := readUsers(ctx, cfg)
 	if err != nil {
@@ -307,20 +311,21 @@ func installAuthorizedKey(ctx context.Context, cfg Config, name, key string) err
 		if !strings.HasPrefix(u.Home, "/") || strings.Contains(u.Home, "..") {
 			return errors.New("unsafe home directory")
 		}
-		dir := hostPath(cfg, filepath.Join(u.Home, ".ssh"))
-		if fi, err := os.Lstat(dir); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		if u.UID <= 0 {
+			return errors.New("refusing to install a key for a root account")
+		}
+		dir := filepath.Join(u.Home, ".ssh")
+		if fi, err := os.Lstat(hostPath(cfg, dir)); err == nil && fi.Mode()&os.ModeSymlink != 0 {
 			return errors.New("~/.ssh is a symlink; refusing")
 		}
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return err
+		as := privOpts{AsUser: true, UID: u.UID, GID: u.GID}
+		if _, err := privExec(ctx, as, "install", "-d", "-m", "0700", "--", dir); err != nil {
+			return fmt.Errorf("could not create %s: %v", dir, err)
 		}
-		file := filepath.Join(dir, "authorized_keys")
-		if err := os.WriteFile(file, []byte(key+"\n"), 0o600); err != nil {
-			return err
+		as.Stdin = []byte(key + "\n")
+		if _, err := privExec(ctx, as, "dd", "of="+filepath.Join(dir, "authorized_keys"), "status=none", "conv=fsync"); err != nil {
+			return fmt.Errorf("could not write authorized_keys: %v", err)
 		}
-		_ = os.Chown(dir, u.UID, u.GID)
-		_ = os.Chown(file, u.UID, u.GID)
-		_ = os.Chmod(dir, 0o700)
 		return nil
 	}
 	return errors.New("user not found after creation")
@@ -346,7 +351,7 @@ func runUserDelete(ctx context.Context, cfg Config, params json.RawMessage, _ pr
 		args = append(args, "-r")
 	}
 	args = append(args, "--", p.Username)
-	if _, err := runFixed(ctx, "userdel", args...); err != nil {
+	if _, err := runPriv(ctx, "userdel", args...); err != nil {
 		return opResult{}, fmt.Errorf("userdel failed: %v", err)
 	}
 	return opResult{Output: "user " + p.Username + " deleted", Result: map[string]any{"deleted": true}}, nil
@@ -370,7 +375,7 @@ func lockUser(ctx context.Context, cfg Config, params json.RawMessage, lock bool
 	if lock {
 		flag = "-L"
 	}
-	if _, err := runFixed(ctx, "usermod", flag, "--", p.Username); err != nil {
+	if _, err := runPriv(ctx, "usermod", flag, "--", p.Username); err != nil {
 		return opResult{}, fmt.Errorf("usermod failed: %v", err)
 	}
 	return opResult{Output: "updated " + p.Username, Result: map[string]any{"username": p.Username, "locked": lock}}, nil
@@ -406,7 +411,7 @@ func runGroupCreate(ctx context.Context, cfg Config, params json.RawMessage, _ p
 		args = append(args, "-g", strconv.Itoa(p.GID))
 	}
 	args = append(args, "--", p.Name)
-	if _, err := runFixed(ctx, "groupadd", args...); err != nil {
+	if _, err := runPriv(ctx, "groupadd", args...); err != nil {
 		return opResult{}, fmt.Errorf("groupadd failed: %v", err)
 	}
 	return opResult{Output: "group " + p.Name + " created", Result: map[string]any{"created": true}}, nil
@@ -443,14 +448,14 @@ func runGroupModify(ctx context.Context, cfg Config, params json.RawMessage, pro
 		if _, err := guardUser(ctx, cfg, u, true); err != nil {
 			return opResult{}, err
 		}
-		if _, err := runFixed(ctx, "gpasswd", "-a", u, p.Group); err != nil {
+		if _, err := runPriv(ctx, "gpasswd", "-a", u, p.Group); err != nil {
 			return opResult{}, fmt.Errorf("adding %s failed: %v", u, err)
 		}
 		done++
 		progress(done*100/total, "added "+u)
 	}
 	for _, u := range p.Remove {
-		if _, err := runFixed(ctx, "gpasswd", "-d", u, p.Group); err != nil {
+		if _, err := runPriv(ctx, "gpasswd", "-d", u, p.Group); err != nil {
 			return opResult{}, fmt.Errorf("removing %s failed: %v", u, err)
 		}
 		done++

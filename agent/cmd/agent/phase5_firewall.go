@@ -110,7 +110,7 @@ func touchesSSH(port string) bool {
 var ufwRuleLine = regexp.MustCompile(`^\[\s*(\d+)\]\s+(.+?)\s{2,}(ALLOW|DENY|REJECT|LIMIT)\s+(IN|OUT|FWD)?\s*(.*)$`)
 
 func ufwRules(ctx context.Context) ([]fwRule, bool, error) {
-	b, err := runFixed(ctx, "ufw", "status", "numbered")
+	b, err := runPriv(ctx, "ufw", "status", "numbered")
 	if err != nil {
 		return nil, false, err
 	}
@@ -156,9 +156,9 @@ func rawRules(ctx context.Context, engine string) ([]fwRule, bool, error) {
 	var b []byte
 	var err error
 	if engine == "nftables" {
-		b, err = runFixed(ctx, "nft", "list", "ruleset")
+		b, err = runPriv(ctx, "nft", "list", "ruleset")
 	} else {
-		b, err = runFixed(ctx, "iptables", "-S")
+		b, err = runPriv(ctx, "iptables", "-S")
 	}
 	if err != nil {
 		return nil, false, err
@@ -198,7 +198,7 @@ func runFirewallStatus(ctx context.Context, cfg Config, _ json.RawMessage, _ pro
 		res["enabled"] = false
 		res["message"] = "no supported firewall (ufw, nftables, iptables) was found"
 	case "ufw":
-		b, err := runFixed(ctx, "ufw", "status", "verbose")
+		b, err := runPriv(ctx, "ufw", "status", "verbose")
 		if err != nil {
 			return opResult{}, err
 		}
@@ -288,13 +288,18 @@ func snapshotUFW() ufwSnapshot {
 	return s
 }
 
+// restore writes the snapshot back through the privileged helper (the
+// sandboxed agent cannot write /etc/ufw) and reloads ufw. It uses its own
+// context so a cancelled operation still rolls back.
 func (s ufwSnapshot) restore() error {
+	rctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
 	for f, b := range s.files {
-		if err := os.WriteFile(f, b, 0o640); err != nil {
+		if err := privWriteFile(rctx, f, b); err != nil {
 			return err
 		}
 	}
-	_, err := runFixed(context.Background(), "ufw", "reload")
+	_, err := runPriv(rctx, "ufw", "reload")
 	return err
 }
 
@@ -372,7 +377,7 @@ func runFirewallAdd(ctx context.Context, cfg Config, params json.RawMessage, pro
 		args = append(args, "comment", p.Comment)
 	}
 	return guarded(ctx, cfg, p.RollbackSeconds, progress, func() error {
-		_, err := runFixed(ctx, "ufw", args...)
+		_, err := runPriv(ctx, "ufw", args...)
 		return err
 	})
 }
@@ -411,7 +416,7 @@ func runFirewallDelete(ctx context.Context, cfg Config, params json.RawMessage, 
 		return opResult{}, errors.New("this rule allows SSH; deleting it may lock you out. Set override to proceed")
 	}
 	return guarded(ctx, cfg, p.RollbackSeconds, progress, func() error {
-		_, err := runFixed(ctx, "ufw", "--force", "delete", strconv.Itoa(n))
+		_, err := runPriv(ctx, "ufw", "--force", "delete", strconv.Itoa(n))
 		return err
 	})
 }
@@ -429,7 +434,7 @@ func runFirewallToggle(ctx context.Context, cfg Config, params json.RawMessage, 
 		return opResult{}, err
 	}
 	if !p.Enabled {
-		if _, err := runFixed(ctx, "ufw", "disable"); err != nil {
+		if _, err := runPriv(ctx, "ufw", "disable"); err != nil {
 			return opResult{}, err
 		}
 		return opResult{Output: "firewall disabled", Result: map[string]any{"enabled": false}}, nil
@@ -448,7 +453,7 @@ func runFirewallToggle(ctx context.Context, cfg Config, params json.RawMessage, 
 		return opResult{}, errors.New("no rule allows SSH; enabling the firewall may lock you out. Add an SSH allow rule or set override")
 	}
 	return guarded(ctx, cfg, p.RollbackSeconds, progress, func() error {
-		_, err := runFixed(ctx, "ufw", "--force", "enable")
+		_, err := runPriv(ctx, "ufw", "--force", "enable")
 		return err
 	})
 }
