@@ -164,47 +164,51 @@ type createOperationInput struct {
 
 // enqueue validates and queues an operation. retryOf/attempt are set for retries.
 func (a *API) enqueue(w http.ResponseWriter, r *http.Request, serverID string, in createOperationInput, retryOf string, attempt int) {
+	op, code, err := a.enqueueOp(r, serverID, in, retryOf, attempt)
+	if err != nil {
+		writeError(w, code, err.Error())
+		return
+	}
+	writeJSON(w, code, op)
+}
+
+// enqueueOp validates and queues an operation and returns it with the HTTP
+// status to report. On error, code is the HTTP status for the error.
+func (a *API) enqueueOp(r *http.Request, serverID string, in createOperationInput, retryOf string, attempt int) (store.Operation, int, error) {
+	fail := func(code int, msg string) (store.Operation, int, error) { return store.Operation{}, code, errors.New(msg) }
 	req, def, err := operations.Validate(in.Type, in.Params, in.TimeoutSeconds)
 	if err != nil {
 		code := 422
 		if errors.Is(err, operations.ErrUnknownType) {
 			code = 400
 		}
-		writeError(w, code, err.Error())
-		return
+		return fail(code, err.Error())
 	}
 	// Operation-level permissions are enforced here, independently of what
 	// the dashboard shows: viewer accounts may only run read-only operations.
 	if u := userFromContext(r.Context()); u != nil && !roleMayRun(u.Role, def) {
-		writeError(w, 403, "your role does not allow "+def.Type)
-		return
+		return fail(403, "your role does not allow "+def.Type)
 	}
 	if def.Destructive && !in.Confirm {
-		writeError(w, 428, "this operation is destructive; resend with \"confirm\": true")
-		return
+		return fail(428, "this operation is destructive; resend with \"confirm\": true")
 	}
 	st, err := a.store.AgentOperations(r.Context(), serverID)
 	if err != nil {
-		writeError(w, 500, "database error")
-		return
+		return fail(500, "database error")
 	}
 	if reason := unavailableReason(st, def); reason != "" {
-		writeError(w, 409, "cannot run "+def.Type+": "+reason)
-		return
+		return fail(409, "cannot run "+def.Type+": "+reason)
 	}
 	n, err := a.store.ActiveOperationCount(r.Context(), serverID)
 	if err != nil {
-		writeError(w, 500, "database error")
-		return
+		return fail(500, "database error")
 	}
 	if n >= maxActiveOperations {
-		writeError(w, 429, "too many operations in flight for this server")
-		return
+		return fail(429, "too many operations in flight for this server")
 	}
 	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
 	if len(key) > 128 {
-		writeError(w, 400, "Idempotency-Key must be at most 128 characters")
-		return
+		return fail(400, "Idempotency-Key must be at most 128 characters")
 	}
 	nop := store.NewOperation{
 		ServerID: serverID, Type: req.Type, Params: req.Params, Timeout: req.Timeout,
@@ -217,14 +221,13 @@ func (a *API) enqueue(w http.ResponseWriter, r *http.Request, serverID string, i
 	op, created, err := a.store.CreateOperation(r.Context(), nop, time.Now().UTC())
 	if err != nil {
 		log.Printf("create operation %s: %v", serverID, err)
-		writeError(w, 500, "could not create operation")
-		return
+		return fail(500, "could not create operation")
 	}
 	code := 201
 	if !created {
 		code = 200
 	}
-	writeJSON(w, code, op)
+	return op, code, nil
 }
 
 func (a *API) createOperation(w http.ResponseWriter, r *http.Request) {
