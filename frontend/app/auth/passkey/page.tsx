@@ -3,7 +3,7 @@
 import React, { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth, PendingAuthSession } from "../../../components/auth-guard";
-import { verifyPasskey } from "../../../lib/webauthn";
+import { verifyPasskey, hasPasskey } from "../../../lib/webauthn";
 import { Fingerprint, AlertCircle, CheckCircle2 } from "lucide-react";
 import Link from "next/link";
 
@@ -11,7 +11,6 @@ function PasskeyAuthForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const next = searchParams.get("next") || "/dashboard";
-
   const { getPendingAuth, completePasskeyAuth, clearPendingAuth } = useAuth();
   const [pending, setPending] = useState<PendingAuthSession | null>(null);
   const [loadingInitial, setLoadingInitial] = useState(true);
@@ -23,26 +22,36 @@ function PasskeyAuthForm() {
     const authData = getPendingAuth();
     if (!authData || !authData.token) {
       setPending(null);
-    } else {
-      setPending(authData);
+      setLoadingInitial(false);
+      return;
     }
+
+    // If user has NO passkey registered, do not show passkey page; complete login immediately
+    if (!hasPasskey(authData.username)) {
+      const result = completePasskeyAuth(authData);
+      if (result.mustChangePassword) {
+        router.replace(`/auth/update-password?next=${encodeURIComponent(next)}`);
+      } else {
+        router.replace(next);
+      }
+      return;
+    }
+
+    setPending(authData);
     setLoadingInitial(false);
-  }, []);
+  }, [getPendingAuth, completePasskeyAuth, next, router]);
 
   const handleContinue = async () => {
     if (!pending) {
       setError("No pending authentication session found. Please sign in again.");
       return;
     }
-
     setError(null);
     setSuccess(null);
     setSubmitting(true);
-
     try {
-      // Prompt user for their WebAuthn passkey (Touch ID, Windows Hello, Face ID, YubiKey)
-      const verified = await verifyPasskey();
-
+      // Prompt user for their WebAuthn passkey specifically for their account
+      const verified = await verifyPasskey(undefined, pending.username);
       if (!verified) {
         setError("Passkey verification failed or was cancelled. Press Continue to try again.");
         setSubmitting(false);
@@ -50,10 +59,7 @@ function PasskeyAuthForm() {
       }
 
       setSuccess("Passkey verified! Completing authentication...");
-
-      // User successfully verified passkey -> now complete authentication!
       const result = completePasskeyAuth(pending);
-
       setTimeout(() => {
         if (result.mustChangePassword) {
           router.push(`/auth/update-password?next=${encodeURIComponent(next)}`);
@@ -94,12 +100,10 @@ function PasskeyAuthForm() {
             <h1 className="auth-title">EDGICODE</h1>
             <div className="auth-subtitle">SERVER ADMIN CONSOLE</div>
           </div>
-
           <div className="auth-banner warn" role="alert">
             <AlertCircle size={16} />
             <span>No pending authentication found. Please sign in with your credentials first.</span>
           </div>
-
           <div style={{ marginTop: 24, textAlign: "center" }}>
             <Link href="/auth" className="btn auth-submit-btn" style={{ display: "block" }}>
               Return to Sign In
@@ -157,10 +161,13 @@ function PasskeyAuthForm() {
           >
             <Fingerprint size={28} />
           </div>
-
           <div style={{ fontSize: 16, fontWeight: 600, color: "#fff" }}>
             Use Your Passkey
           </div>
+          <p className="muted" style={{ fontSize: 13, margin: "6px 0 0" }}>
+            Verify your identity with Touch ID, Windows Hello, Face ID, or security key for{" "}
+            <strong>@{pending.username}</strong>
+          </p>
         </div>
 
         <button

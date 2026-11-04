@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import {
   isWebAuthnSupported,
-  getStoredPasskeys,
+  getPasskeysForUser,
   registerPasskey,
   removePasskey,
   StoredPasskey,
@@ -30,7 +30,7 @@ export default function PasskeySetupPage() {
   const [webAuthnSupported, setWebAuthnSupported] = useState<boolean>(true);
 
   useEffect(() => {
-    setPasskeys(getStoredPasskeys());
+    setPasskeys(user?.username ? getPasskeysForUser(user.username) : []);
     setWebAuthnSupported(isWebAuthnSupported());
 
     // Suggest a default device name based on platform
@@ -65,7 +65,7 @@ export default function PasskeySetupPage() {
         passkeyName: passkeyName.trim() || "Passkey",
       });
 
-      setPasskeys(getStoredPasskeys());
+      setPasskeys(getPasskeysForUser(username));
       setSuccess(`Passkey "${newKey.name}" was successfully registered on this device!`);
       setPasskeyName("");
     } catch (err: any) {
@@ -81,8 +81,8 @@ export default function PasskeySetupPage() {
 
   const handleDelete = (id: string, name: string) => {
     if (confirm(`Are you sure you want to remove the passkey "${name}"?`)) {
-      const updated = removePasskey(id);
-      setPasskeys(updated);
+      removePasskey(id);
+      setPasskeys(user?.username ? getPasskeysForUser(user.username) : []);
       setSuccess(`Passkey "${name}" removed.`);
     }
   };

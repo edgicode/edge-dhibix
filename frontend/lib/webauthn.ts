@@ -6,7 +6,7 @@ export interface StoredPasskey {
   name: string;
   createdAt: string;
   algorithm: string;
-  username?: string;
+  username: string;
 }
 
 const STORAGE_KEY = "server_admin_passkeys";
@@ -67,36 +67,38 @@ export function getStoredPasskeys(): StoredPasskey[] {
   }
 }
 
+/** Returns true strictly if the specified username has at least one passkey registered on this device. */
 export function hasPasskey(username?: string): boolean {
-  const keys = getStoredPasskeys();
-  if (keys.length === 0) return false;
-  if (!username) return true;
-  const userKeys = keys.filter(
-    (k) => !k.username || k.username.toLowerCase() === username.trim().toLowerCase()
-  );
+  if (!username || !username.trim()) return false;
+  const userKeys = getPasskeysForUser(username);
   return userKeys.length > 0;
 }
 
+/** Returns all passkeys registered strictly for the specified username. */
 export function getPasskeysForUser(username?: string): StoredPasskey[] {
   const keys = getStoredPasskeys();
-  if (!username) return keys;
-  const matched = keys.filter(
-    (k) => k.username && k.username.toLowerCase() === username.trim().toLowerCase()
+  if (!username || !username.trim()) return [];
+  const clean = username.trim().toLowerCase();
+  return keys.filter(
+    (k) => k.username && k.username.trim().toLowerCase() === clean
   );
-  return matched.length > 0 ? matched : keys;
 }
 
 export function savePasskey(passkey: StoredPasskey): StoredPasskey[] {
   const current = getStoredPasskeys();
   const updated = [passkey, ...current.filter((p) => p.id !== passkey.id)];
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+  if (typeof window !== "undefined") {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+  }
   return updated;
 }
 
 export function removePasskey(id: string): StoredPasskey[] {
   const current = getStoredPasskeys();
   const updated = current.filter((p) => p.id !== id);
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+  if (typeof window !== "undefined") {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+  }
   return updated;
 }
 
@@ -109,10 +111,11 @@ export async function registerPasskey(options: {
     throw new Error("WebAuthn passkeys are not supported by this browser.");
   }
 
+  const cleanUsername = options.username.trim().toLowerCase();
   const challenge = new Uint8Array(32);
   window.crypto.getRandomValues(challenge);
 
-  const userId = new TextEncoder().encode(options.username || "admin");
+  const userId = new TextEncoder().encode(cleanUsername || "admin");
   const hostname = window.location.hostname;
   const isLocalOrIp = hostname === "localhost" || /^(\d{1,3}\.){3}\d{1,3}$/.test(hostname);
 
@@ -124,8 +127,8 @@ export async function registerPasskey(options: {
     },
     user: {
       id: userId,
-      name: options.username,
-      displayName: options.displayName || options.username,
+      name: cleanUsername,
+      displayName: options.displayName || cleanUsername,
     },
     pubKeyCredParams: [
       { alg: -7, type: "public-key" }, // ES256 (standard WebAuthn)
@@ -152,7 +155,7 @@ export async function registerPasskey(options: {
     id: credential.id,
     rawId: bufferToBase64Url(credential.rawId),
     name: options.passkeyName.trim() || "Passkey",
-    username: options.username,
+    username: cleanUsername,
     createdAt: new Date().toISOString(),
     algorithm: "ES256 (ECDSA P-256)",
   };
@@ -161,7 +164,7 @@ export async function registerPasskey(options: {
   return stored;
 }
 
-export async function verifyPasskey(passkeyId?: string): Promise<boolean> {
+export async function verifyPasskey(passkeyId?: string, username?: string): Promise<boolean> {
   if (!isWebAuthnSupported()) {
     throw new Error("WebAuthn is not supported in this environment.");
   }
@@ -173,6 +176,7 @@ export async function verifyPasskey(passkeyId?: string): Promise<boolean> {
   const isLocalOrIp = hostname === "localhost" || /^(\d{1,3}\.){3}\d{1,3}$/.test(hostname);
 
   let allowCredentials: PublicKeyCredentialDescriptor[] | undefined = undefined;
+
   if (passkeyId) {
     allowCredentials = [
       {
@@ -180,6 +184,15 @@ export async function verifyPasskey(passkeyId?: string): Promise<boolean> {
         type: "public-key" as const,
       },
     ];
+  } else if (username && username.trim()) {
+    const userKeys = getPasskeysForUser(username);
+    if (userKeys.length === 0) {
+      return false;
+    }
+    allowCredentials = userKeys.map((p) => ({
+      id: base64UrlToBuffer(p.rawId || p.id),
+      type: "public-key" as const,
+    }));
   } else {
     const stored = getStoredPasskeys();
     if (stored.length > 0) {

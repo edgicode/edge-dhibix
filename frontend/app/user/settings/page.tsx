@@ -4,16 +4,22 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Shell } from "../../../components/shell";
 import { Shield, KeyRound, Fingerprint, Smartphone, CheckCircle } from "lucide-react";
-import { getStoredPasskeys } from "../../../lib/webauthn";
+import { getPasskeysForUser } from "../../../lib/webauthn";
+import { useAuth } from "../../../components/auth-guard";
 
 export default function UserSettingsPage() {
+  const { user } = useAuth();
   const [passkeyCount, setPasskeyCount] = useState<number>(0);
   const [totpEnabled, setTotpEnabled] = useState<boolean>(false);
 
   useEffect(() => {
-    // Check real passkeys in storage
-    const passkeys = getStoredPasskeys();
-    setPasskeyCount(passkeys.length);
+    // Check real passkeys for the current authenticated user
+    if (user?.username) {
+      const passkeys = getPasskeysForUser(user.username);
+      setPasskeyCount(passkeys.length);
+    } else {
+      setPasskeyCount(0);
+    }
 
     // Check real TOTP in storage
     const totpRaw = localStorage.getItem("server_admin_totp");
