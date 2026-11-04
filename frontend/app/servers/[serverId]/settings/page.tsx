@@ -1,7 +1,7 @@
 import { ModulePage } from "../../../../components/module-page";
 import { api, Server } from "../../../../lib/api";
 import Link from "next/link";
-import { Server as ServerIcon, Key, ArrowRight, Activity } from "lucide-react";
+import { Server as ServerIcon, Key, Activity } from "lucide-react";
 
 // Server settings navigation hub: links to Server configuration and Agent token management.
 export default async function Page({ params }: { params: Promise<{ serverId: string }> }) {
@@ -49,19 +49,6 @@ export default async function Page({ params }: { params: Promise<{ serverId: str
             </div>
             <h2 style={{ fontSize: 18, margin: 0 }}>Server</h2>
           </div>
-          <div
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 6,
-              color: "#6ea8fe",
-              fontSize: 13,
-              fontWeight: 600,
-            }}
-          >
-            <span>Open Server settings</span>
-            <ArrowRight size={14} />
-          </div>
         </Link>
 
         {/* Agent Card */}
@@ -98,19 +85,6 @@ export default async function Page({ params }: { params: Promise<{ serverId: str
               <Key size={22} color="#6ea8fe" />
             </div>
             <h2 style={{ fontSize: 18, margin: 0 }}>Agent</h2>
-          </div>
-          <div
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 6,
-              color: "#6ea8fe",
-              fontSize: 13,
-              fontWeight: 600,
-            }}
-          >
-            <span>Open Agent &amp; Token</span>
-            <ArrowRight size={14} />
           </div>
         </Link>
       </div>

@@ -1,8 +1,8 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { ServerCapabilities, createOperation, fetchServerCapabilities } from "../lib/api";
-import { RefreshCw, Play } from "lucide-react";
+import { ServerCapabilities, fetchServerCapabilities } from "../lib/api";
+import { RefreshCw } from "lucide-react";
 
 function list(items?: string[] | null): string {
   return items && items.length ? items.join(", ") : "None reported";
@@ -17,7 +17,6 @@ function when(iso?: string | null): string {
 export function OperationsPanel({ serverId }: { serverId: string }) {
   const [caps, setCaps] = useState<ServerCapabilities | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -32,24 +31,6 @@ export function OperationsPanel({ serverId }: { serverId: string }) {
   useEffect(() => {
     load();
   }, [load]);
-
-  async function act(key: string, fn: () => Promise<unknown>) {
-    setBusy(key);
-    try {
-      await fn();
-      setError(null);
-      await load();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Request failed");
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  const run = (type: string, destructive: boolean) => {
-    if (destructive && !window.confirm(`Run ${type}? This operation is destructive.`)) return;
-    act(type, () => createOperation(serverId, { type, confirm: destructive }, crypto.randomUUID()));
-  };
 
   const c = caps?.capabilities;
   const h = c?.host;
@@ -77,7 +58,7 @@ export function OperationsPanel({ serverId }: { serverId: string }) {
           </div>
 
           {h && (
-            <dl style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "10px 24px", margin: "0 0 16px" }}>
+            <dl style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "10px 24px", margin: 0 }}>
               {([
                 ["Operating system", h.os_pretty_name || h.os_id || "Unknown"],
                 ["OS family", h.os_family || "Unknown"],
@@ -96,21 +77,6 @@ export function OperationsPanel({ serverId }: { serverId: string }) {
                 </div>
               ))}
             </dl>
-          )}
-
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
-            {caps.available.map((t) => (
-              <button key={t.type} type="button" className="btn touch" disabled={busy !== null} title={t.description}
-                onClick={() => run(t.type, t.destructive)}>
-                <Play size={13} style={{ marginRight: 5 }} />{busy === t.type ? "Queuing…" : t.title}
-              </button>
-            ))}
-          </div>
-
-          {caps.unavailable.length > 0 && (
-            <ul className="muted" style={{ fontSize: 12, margin: "0 0 16px", paddingLeft: 18 }}>
-              {caps.unavailable.map((t) => <li key={t.type}>{t.title}: {t.reason}</li>)}
-            </ul>
           )}
         </>
       )}
