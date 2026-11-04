@@ -168,6 +168,7 @@ func main() {
 	if !strings.EqualFold(os.Getenv("RUN_MAINTENANCE"), "false") {
 		go api.maintenanceLoop(context.Background())
 		go api.expireOperationsLoop(context.Background())
+		go api.trackReboots(context.Background())
 	}
 
 	// Cross-replica live updates via PostgreSQL LISTEN/NOTIFY. Disable with
@@ -247,6 +248,7 @@ func (a *API) routes() http.Handler {
 			r.Get("/servers/{id}/metrics/history", a.historyMetrics)
 			r.Get("/servers/{id}/status", a.serverStatus)
 			a.operationRoutes(r)
+			a.settingsRoutes(r)
 			a.terminalRoutes(r)
 		})
 	})

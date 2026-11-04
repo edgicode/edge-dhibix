@@ -124,12 +124,16 @@ func (a *API) heartbeat(w http.ResponseWriter, r *http.Request) {
 		a.events().publish(serverID)
 		a.notifyReplicas(r.Context(), serverID)
 	}
-	writeJSON(w, http.StatusAccepted, map[string]any{
+	ack := map[string]any{
 		"status":       "accepted",
 		"duplicate":    !inserted,
 		"collected_at": snap.CollectedAt,
 		"received_at":  now,
-	})
+	}
+	if interval, level, err := a.store.AgentSettings(r.Context(), serverID); err == nil {
+		ack["agent_settings"] = map[string]any{"telemetry_interval_seconds": interval, "log_level": level}
+	}
+	writeJSON(w, http.StatusAccepted, ack)
 }
 
 // latestResponse keeps the legacy flat fields used by older dashboards next

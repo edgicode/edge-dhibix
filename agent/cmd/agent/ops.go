@@ -157,7 +157,7 @@ func (r *runner) capabilities() capabilities {
 	if r.capsAt.IsZero() || time.Since(r.capsAt) > 10*time.Minute {
 		r.caps = capabilities{
 			ProtocolVersion: ProtocolVersion, AgentVersion: Version, Operations: supportedOperations(),
-			RunningAsRoot: os.Geteuid() == 0, MaxConcurrent: maxConcurrent,
+			RunningAsRoot: os.Geteuid() == 0, PrivilegedHelper: privilegedAvailable(), MaxConcurrent: maxConcurrent,
 			Host: detectHost(r.cfg), DetectedAt: time.Now().UTC(),
 		}
 		r.capsAt = time.Now()

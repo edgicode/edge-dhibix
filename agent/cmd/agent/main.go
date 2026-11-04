@@ -116,8 +116,10 @@ func main() {
 
 	tick := func() {
 		r := buildReport(cfg.ServerID, col.Collect())
-		for _, e := range r.Metrics.Errors {
-			log.Printf("collection warning: %s", e)
+		if logAt("warn") {
+			for _, e := range r.Metrics.Errors {
+				log.Printf("collection warning: %s", e)
+			}
 		}
 		// Reports are always delivered oldest-first so the API sees samples in
 		// chronological order; the new sample joins the end of the backlog.
@@ -125,7 +127,7 @@ func main() {
 		sent, err := backlog.Flush(deliver, flushPerTick)
 		if err != nil {
 			log.Printf("report failed (%d queued, %d dropped): %v", backlog.Len(), backlog.Dropped, err)
-		} else if sent > 1 {
+		} else if sent > 1 && logAt("info") {
 			log.Printf("delivered %d queued reports", sent)
 		}
 	}
@@ -140,6 +142,11 @@ func main() {
 			return
 		case <-ticker.C:
 			tick()
+			if d := remoteInterval(); d > 0 && d != cfg.Interval {
+				log.Printf("reporting interval changed to %v by the API", d)
+				cfg.Interval = d
+				ticker.Reset(d)
+			}
 		}
 	}
 }
@@ -194,5 +201,6 @@ func send(ctx context.Context, c *http.Client, cfg Config, r Report) error {
 		}
 		return err
 	}
+	applyRemoteSettings(resp.Body)
 	return nil
 }

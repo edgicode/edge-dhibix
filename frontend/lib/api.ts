@@ -449,3 +449,75 @@ export type NetCheckResult = { host:string; resolved:boolean; addresses?:string[
 export const netInfo = (serverId:string) => executeOperation<NetInfoResult>(serverId, "net.info", {});
 export const netCheck = (serverId:string, host:string, port?:number) =>
   executeOperation<NetCheckResult>(serverId, "net.check", port ? { host, port } : { host });
+
+// ---------------------------------------------------------------------------
+// Phase 5: server settings, power lifecycle, packages, users/groups, firewall.
+
+export type ServerSettings = {
+  server_id:string; name:string; tags:string[]; environment:string; description:string; notes:string;
+  telemetry_interval_seconds:number; agent_log_level:string; cpu_alert_percent:number; memory_alert_percent:number;
+  disk_alert_percent:number; settings_updated_at?:string;
+  hostname:string; purpose:string; server_group:string; provider:string; location:string; extra_ips:string[]; timezone:string;
+  file_roots:string[]; restrictions:string[]; maintenance_window:string; backup_preference:string;
+};
+export const SERVER_RESTRICTIONS: { key:string; label:string }[] = [
+  { key:"no_reboot", label:"No reboot / shutdown" }, { key:"no_package_changes", label:"No package changes" },
+  { key:"no_user_changes", label:"No user or group changes" }, { key:"no_firewall_changes", label:"No firewall changes" },
+  { key:"read_only_files", label:"File manager read-only" },
+];
+export const disconnectAgent = (id:string) => api<{ status:string }>(`/servers/${id}/agent-token`, { method:"DELETE" });
+const PACKAGE_CHANGE_TYPES = ["package.install", "package.remove", "package.upgrade"];
+// Package update history: every install/remove/upgrade is an audited operation.
+export const fetchPackageHistory = async (id:string) => {
+  const lists = await Promise.all(PACKAGE_CHANGE_TYPES.map((type) => fetchServerOperations(id, { type, limit: 50 })));
+  return lists.flatMap((l) => l.operations).sort((x, y) => y.created_at.localeCompare(x.created_at));
+};
+export type RebootEvent = {
+  id:string; server_id:string; type:"reboot"|"shutdown"|string; reason:string; initiated_by:string; operation_id?:string;
+  delay_seconds:number; status:string; phase:string; message:string; boot_time_before?:string; boot_time_after?:string;
+  scheduled_for?:string; created_at:string; updated_at:string; offline_at?:string; reconnected_at?:string; completed_at?:string;
+};
+export const fetchServerSettings = (id:string) => api<ServerSettings>(`/servers/${id}/settings`);
+export const updateServerSettings = (id:string, s:ServerSettings) => api<ServerSettings>(`/servers/${id}/settings`, { method:"PUT", body:JSON.stringify(s) });
+export const deleteServer = (id:string, confirmName:string) => api<{ deleted:boolean }>(`/servers/${id}`, { method:"DELETE", body:JSON.stringify({ confirm_name: confirmName }) });
+export const fetchPowerEvents = (id:string) => api<{ events:RebootEvent[]; server_time:string }>(`/servers/${id}/power`);
+export const requestPower = (id:string, action:"reboot"|"shutdown", delaySeconds:number, reason:string) =>
+  api<{ event:RebootEvent; operation:Operation }>(`/servers/${id}/power`, { method:"POST", body:JSON.stringify({ action, delay_seconds: delaySeconds, reason, confirm: true }) });
+export const cancelPower = (id:string) => api<{ event:RebootEvent; operation:Operation }>(`/servers/${id}/power/cancel`, { method:"POST", body:"{}" });
+export const isActivePower = (s:string) => s === "pending" || s === "rebooting" || s === "verifying";
+export const restartAgent = (id:string) => executeOperation(id, "agent.restart", {}, { confirm: true, timeoutMs: 60_000 });
+
+export type PackageInfo = { name:string; version:string; arch?:string; summary?:string };
+export type PackageUpdate = { name:string; current?:string; available:string; repository?:string; security:boolean };
+export const packageList = (id:string) => executeOperation<{ manager:string; packages:PackageInfo[]; total:number }>(id, "package.list", {}, { timeoutMs: 3 * 60_000 });
+export const packageCheckUpdates = (id:string) =>
+  executeOperation<{ manager:string; updates:PackageUpdate[]; total:number; security:number; reboot_required:boolean }>(id, "package.check_updates", {}, { timeoutMs: 6 * 60_000 });
+export const packageRebootRequired = (id:string) => executeOperation<{ reboot_required:boolean; packages?:string[] }>(id, "package.reboot_required", {});
+type PkgResult = { manager:string; action:string; packages:string[]; reboot_required:boolean };
+export const packageInstall = (id:string, packages:string[]) => executeOperation<PkgResult>(id, "package.install", { packages }, { confirm: true, timeoutMs: 30 * 60_000 });
+export const packageRemove = (id:string, packages:string[], purge = false) => executeOperation<PkgResult>(id, "package.remove", { packages, purge: purge || undefined }, { confirm: true, timeoutMs: 30 * 60_000 });
+export const packageUpgrade = (id:string, packages:string[] = []) => executeOperation<PkgResult>(id, "package.upgrade", { packages }, { confirm: true, timeoutMs: 60 * 60_000 });
+
+export type SystemUser = { username:string; uid:number; gid:number; comment:string; home:string; shell:string; groups:string[]|null; system:boolean; sudo:boolean; locked:boolean; password_state:string; logged_in:boolean; protected:boolean };
+export type SystemGroup = { name:string; gid:number; members:string[]|null; system:boolean };
+export const userList = (id:string) => executeOperation<{ users:SystemUser[] }>(id, "user.list", {});
+export const groupList = (id:string) => executeOperation<{ groups:SystemGroup[] }>(id, "group.list", {});
+export const userCreate = (id:string, p:{ username:string; comment?:string; shell:string; create_home:boolean; primary_group?:string; groups?:string[]; ssh_key?:string }) =>
+  executeOperation(id, "user.create", p, { confirm: true });
+export const userDelete = (id:string, username:string, removeHome = false) => executeOperation(id, "user.delete", { username, remove_home: removeHome || undefined }, { confirm: true });
+export const userLock = (id:string, username:string) => executeOperation(id, "user.lock", { username }, { confirm: true });
+export const userUnlock = (id:string, username:string) => executeOperation(id, "user.unlock", { username }, { confirm: true });
+export const groupCreate = (id:string, name:string, gid?:number) => executeOperation(id, "group.create", { name, gid: gid || undefined }, { confirm: true });
+export const groupModifyMembers = (id:string, group:string, add:string[], remove:string[]) =>
+  executeOperation(id, "group.modify_members", { group, add: add.length ? add : undefined, remove: remove.length ? remove : undefined }, { confirm: true });
+
+export type FirewallStatus = { engine:string; enabled?:boolean; default_policy?:unknown; message?:string; ssh_ports?:number[]; manageable:boolean };
+export type FirewallRule = { id:string; engine:string; action:string; direction:string; proto:string; port:string; source:string; comment:string; raw:string; affects_ssh:boolean };
+export type FirewallRuleInput = { action:"allow"|"deny"|"reject"; direction:"in"|"out"; proto:"tcp"|"udp"|"any"; port?:string; source?:string; comment?:string; override?:boolean; rollback_seconds?:number };
+export const firewallStatus = (id:string) => executeOperation<FirewallStatus>(id, "firewall.status", {});
+export const firewallRules = (id:string) => executeOperation<{ engine:string; rules:FirewallRule[] }>(id, "firewall.rules", {});
+export const firewallAddRule = (id:string, r:FirewallRuleInput) => executeOperation(id, "firewall.add_rule", r, { confirm: true, timeoutMs: 10 * 60_000 });
+export const firewallDeleteRule = (id:string, ruleId:string, override = false) =>
+  executeOperation(id, "firewall.delete_rule", { id: ruleId, override: override || undefined }, { confirm: true, timeoutMs: 10 * 60_000 });
+export const firewallToggle = (id:string, enabled:boolean, override = false) =>
+  executeOperation(id, "firewall.toggle", { enabled, override: override || undefined }, { confirm: true, timeoutMs: 10 * 60_000 });
