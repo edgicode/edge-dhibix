@@ -43,8 +43,8 @@ var FullExcludes = []string{"/proc", "/sys", "/dev", "/run", "/tmp", "/var/tmp",
 var ConfigPaths = []string{"/etc", "/var/spool/cron", "/usr/local/etc", "/root/.ssh"}
 
 var (
-	absPath   = regexp.MustCompile(`^/[A-Za-z0-9._@:+=,/ -]{0,1023}$`)
-	globPath  = regexp.MustCompile(`^[A-Za-z0-9._@:+=,/*?\[\] -]{1,1024}$`)
+	absPath   = regexp.MustCompile(`^/[A-Za-z0-9._@:+=,/ -]{0,1000}$`)
+	globPath  = regexp.MustCompile(`^[A-Za-z0-9._@:+=,/*?\[\] -]{1,1000}$`)
 	identName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
 	hhmm      = regexp.MustCompile(`^([01][0-9]|2[0-3]):([0-5][0-9])$`)
 	bucketRe  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{1,254}$`)

@@ -14,8 +14,8 @@ import (
 )
 
 var (
-	bkPath   = regexp.MustCompile(`^/[A-Za-z0-9._@:+=,/ -]{0,1023}$`)
-	bkGlob   = regexp.MustCompile(`^[A-Za-z0-9._@:+=,/*?\[\] -]{1,1024}$`)
+	bkPath   = regexp.MustCompile(`^/[A-Za-z0-9._@:+=,/ -]{0,1000}$`)
+	bkGlob   = regexp.MustCompile(`^[A-Za-z0-9._@:+=,/*?\[\] -]{1,1000}$`)
 	bkName   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
 	bkSnap   = regexp.MustCompile(`^[a-f0-9]{8,64}$`)
 	bkUUID   = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
