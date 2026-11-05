@@ -5,7 +5,8 @@ package main
 // When a server's alert rules do not inherit the global rules, its CPU,
 // memory, disk and heartbeat are checked against its own thresholds. New and
 // resolved alerts are delivered to the server's own channels (filtered by
-// its event subscriptions) or, when it inherits, to the global channels.
+// its event subscriptions) or, when it inherits or has no enabled custom
+// channel, to the global channels (the default fallback).
 // Alerts are still recorded while a server is silenced; only delivery is
 // suppressed.
 
@@ -162,7 +163,7 @@ func (a *API) routeAlertEvents(ctx context.Context, events []alertEvent, rules m
 			}
 			notif[sid] = n
 		}
-		if n != nil && !n.InheritGlobal {
+		if n != nil && !n.InheritGlobal && hasEnabledChannel(n.Channels) {
 			if !channelWantsEvent(n.Events, e.Alert.Metric, e.Alert.Severity) {
 				continue
 			}
@@ -192,6 +193,18 @@ func (a *API) routeAlertEvents(ctx context.Context, events []alertEvent, rules m
 			}
 		}
 	}
+}
+
+// hasEnabledChannel reports whether a server has any usable custom channel.
+// Servers with custom delivery but no enabled channel fall back to the
+// global channels so alerts are never silently dropped.
+func hasEnabledChannel(chs []store.ServerChannel) bool {
+	for _, c := range chs {
+		if c.Enabled {
+			return true
+		}
+	}
+	return false
 }
 
 // sendServerChannel delivers one alert to a per-server channel.

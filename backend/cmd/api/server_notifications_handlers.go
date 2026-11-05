@@ -10,6 +10,8 @@ package main
 //	POST /api/v1/servers/{id}/silence              {duration_minutes}
 
 import (
+	"github.com/edgicode/server-admin/backend/internal/mailer"
+
 	"bytes"
 	"context"
 	"encoding/json"
@@ -272,6 +274,20 @@ func SendTestPing(ctx context.Context, c store.ServerChannel, host string) error
 		return postJSON(ctx, cfg["webhook_url"], map[string]any{"text": text})
 	case "webhook":
 		return postJSON(ctx, cfg["webhook_url"], map[string]any{"event": "test", "server": host, "message": text, "sent_at": time.Now().UTC()})
+	case "email":
+		mc := mailer.FromEnv()
+		if !mc.Configured() {
+			return errors.New("email delivery is not configured: set SMTP_HOST, SMTP_USERNAME and SMTP_PASSWORD on the backend")
+		}
+		to := mailer.ParseRecipients(cfg["emails"])
+		if len(to) == 0 {
+			return errors.New("enter at least one email address")
+		}
+		return mailer.Send(ctx, mc, to, "[Server Admin] Test notification for "+host,
+			text+"\n\nIf you received this, alerts for this server will reach this address.")
+	case "pagerduty":
+		return postJSON(ctx, "https://events.pagerduty.com/v2/enqueue", map[string]any{"routing_key": cfg["routing_key"],
+			"event_action": "trigger", "dedup_key": "test:" + host, "payload": map[string]any{"summary": text, "source": "edgicode-server-admin", "severity": "info"}})
 	default:
 		return errors.New("test delivery is not supported for " + c.Type)
 	}

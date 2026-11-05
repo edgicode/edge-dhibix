@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -96,5 +98,27 @@ func TestSeverityAndSilence(t *testing.T) {
 	past := now.Add(-time.Hour)
 	if isSilenced(&store.ServerAlertRules{SilencedUntil: &past}, now) {
 		t.Fatal("expired silence must not mute")
+	}
+}
+
+func TestHasEnabledChannelFallback(t *testing.T) {
+	if hasEnabledChannel(nil) {
+		t.Fatal("no channels should fall back to global")
+	}
+	if hasEnabledChannel([]store.ServerChannel{{Type: "slack", Enabled: false}}) {
+		t.Fatal("only disabled channels should fall back to global")
+	}
+	if !hasEnabledChannel([]store.ServerChannel{{Type: "email", Enabled: true}}) {
+		t.Fatal("an enabled channel should be used")
+	}
+}
+
+func TestEmailTestPingRequiresSMTP(t *testing.T) {
+	t.Setenv("SMTP_HOST", "")
+	t.Setenv("SMTP_USERNAME", "")
+	t.Setenv("SMTP_PASSWORD", "")
+	err := SendTestPing(context.Background(), store.ServerChannel{Type: "email", Config: map[string]string{"emails": "a@b.co"}}, "h")
+	if err == nil || !strings.Contains(err.Error(), "SMTP") {
+		t.Fatalf("want SMTP config error, got %v", err)
 	}
 }

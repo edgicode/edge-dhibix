@@ -86,7 +86,7 @@ export default function NotificationsPage({ params }: { params: Promise<{ server
           <Bell size={18} color="#f59e0b" />
           <div>
             <div style={{ fontWeight: 600 }}>{custom ? "Use Custom Channels for this Server" : "Inherit Global Notification Settings"}</div>
-            <div className="muted" style={{ fontSize: 12 }}>{custom ? "Alerts for this server go to the channels below." : "Custom channels are kept but not used while inheriting."}</div>
+            <div className="muted" style={{ fontSize: 12 }}>{custom ? "Alerts for this server go to the enabled channels below. If none are enabled, global channels are used." : "Custom channels are kept but not used while inheriting."}</div>
           </div>
         </div>
         <Toggle label="Use custom channels" on={custom} onChange={(v) => setCfg({ ...cfg, inherit_global: !v })} />
