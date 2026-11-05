@@ -666,3 +666,39 @@ export const dr = {
     return res.text();
   },
 };
+
+// Per-server notification channels and alert threshold overrides.
+export interface ServerChannel {
+  type: "telegram" | "discord" | "slack" | "email" | "webhook" | "pagerduty";
+  enabled: boolean;
+  config: Record<string, string>;
+}
+export interface ServerNotificationsConfig {
+  inherit_global: boolean;
+  channels: ServerChannel[];
+  events: { critical: boolean; warning: boolean; backups: boolean; lifecycle: boolean; reports: boolean };
+}
+export interface ServerAlertRulesConfig {
+  inherit_global: boolean;
+  cpu_warning_pct: number;
+  cpu_critical_pct: number;
+  cpu_duration_sec: number;
+  memory_warning_pct: number;
+  memory_critical_pct: number;
+  disk_warning_pct: number;
+  disk_critical_pct: number;
+  disk_min_free_gb: number;
+  heartbeat_timeout_sec: number;
+  watchdog_services: string[];
+  silenced_until: string | null;
+}
+export const getServerNotifications = (serverId:string) => api<ServerNotificationsConfig>(`/servers/${serverId}/notifications`);
+export const saveServerNotifications = (serverId:string, config:ServerNotificationsConfig) => api<ServerNotificationsConfig>(`/servers/${serverId}/notifications`, { method:"PUT", body:JSON.stringify(config) });
+export const testServerNotificationChannel = (serverId:string, channel:ServerChannel) => api<{success:boolean; message:string}>(`/servers/${serverId}/notifications/test`, { method:"POST", body:JSON.stringify(channel) });
+export const getServerAlertRules = (serverId:string) => api<ServerAlertRulesConfig>(`/servers/${serverId}/alert-rules`);
+export const saveServerAlertRules = (serverId:string, rules:ServerAlertRulesConfig) => {
+  const { silenced_until: _s, ...body } = rules;
+  void _s;
+  return api<ServerAlertRulesConfig>(`/servers/${serverId}/alert-rules`, { method:"PUT", body:JSON.stringify(body) });
+};
+export const silenceServerAlerts = (serverId:string, minutes:number) => api<ServerAlertRulesConfig>(`/servers/${serverId}/silence`, { method:"POST", body:JSON.stringify({ duration_minutes: minutes }) });

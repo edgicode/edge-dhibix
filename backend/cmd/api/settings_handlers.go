@@ -38,6 +38,7 @@ func (a *API) settingsRoutes(r chi.Router) {
 	r.Get("/servers/{id}/power", a.listPower)
 	r.Post("/servers/{id}/power", a.requestPower)
 	r.Post("/servers/{id}/power/cancel", a.cancelPower)
+	a.notificationRoutes(r)
 }
 
 func serverParam(w http.ResponseWriter, r *http.Request) (string, bool) {
