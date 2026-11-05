@@ -2,8 +2,8 @@
 
 // Phase 7: create or edit a backup policy (what, where, when, how long).
 
-import React, { useState } from "react";
-import { backup, BackupDestination, BackupPolicy, BackupPolicyInput, Server, ServerGroup } from "../../lib/api";
+import React, { useEffect, useState } from "react";
+import { api, backup, BackupDestination, BackupPolicy, BackupPolicyInput, Server, ServerGroup } from "../../lib/api";
 import { Modal, errMsg } from "../admin/admin-ui";
 
 const KIND_LABELS: Record<string, string> = {
@@ -32,6 +32,11 @@ export function PolicyEditor({ policy, servers, groups, destinations, presetServ
   const [cron, setCron] = useState(p?.schedule?.startsWith("cron:") ? p.schedule.slice(5) : "0 3 * * *");
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [rtDays, setRtDays] = useState(0);
+  useEffect(() => {
+    if (!p?.id) return;
+    api<{ intervals: Record<string, number> }>("/backups/policies/restore-test-intervals").then((r) => setRtDays(r.intervals?.[p.id] || 0)).catch(() => {});
+  }, [p?.id]);
   const up = (x: Partial<BackupPolicyInput>) => setF({ ...f, ...x });
   const toggle = (k: "server_ids" | "group_ids" | "destination_ids", id: string) =>
     up({ [k]: f[k].includes(id) ? f[k].filter((x) => x !== id) : [...f[k], id] } as Partial<BackupPolicyInput>);
@@ -43,7 +48,8 @@ export function PolicyEditor({ policy, servers, groups, destinations, presetServ
   const save = async () => {
     setBusy(true); setErr(null);
     try {
-      await backup.savePolicy({ ...f, schedule: sched === "cron" ? `cron:${cron.trim()}` : sched }, p?.id);
+      const saved = await backup.savePolicy({ ...f, schedule: sched === "cron" ? `cron:${cron.trim()}` : sched }, p?.id);
+      await api(`/backups/policies/${saved.id}/restore-test-interval`, { method: "PUT", body: JSON.stringify({ days: rtDays }) });
       onSaved(p ? "Policy updated." : "Backup policy created.");
       onClose();
     } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
@@ -113,6 +119,12 @@ export function PolicyEditor({ policy, servers, groups, destinations, presetServ
           {num("bandwidth_kbps", "Upload limit (kbit/s, 0 = none)")}
           {num("priority", "Priority (1 = highest)", 1, 10)}
         </div>
+
+        <strong style={{ fontSize: 14 }}>Automated restore testing</strong>
+        <label className="fm-field">Test a restore every N days (0 = manual only)
+          <input className="input" type="number" min={0} max={365} value={rtDays} onChange={(e) => setRtDays(Math.max(0, Math.min(365, Number(e.target.value) || 0)))} />
+          <span className="muted" style={{ fontSize: 11 }}>Restores the newest recovery point into an isolated sandbox, verifies checksums and database dumps, then cleans up.</span>
+        </label>
 
         <strong style={{ fontSize: 14 }}>Retention</strong>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(110px,1fr))", gap: 10 }}>

@@ -24,6 +24,7 @@ type RestorePreflightParams struct {
 	Paths         []string `json:"paths"`
 	SizeBytes     int64    `json:"size_bytes"`
 	Overwrite     bool     `json:"overwrite"`
+	Kind          string   `json:"kind,omitempty"`
 }
 
 // RestoreRunParams configures restore.run.

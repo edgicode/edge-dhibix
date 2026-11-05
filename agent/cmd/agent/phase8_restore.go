@@ -16,6 +16,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -39,6 +40,7 @@ type rsPreflightParams struct {
 	Paths         []string `json:"paths"`
 	SizeBytes     int64    `json:"size_bytes"`
 	Overwrite     bool     `json:"overwrite"`
+	Kind          string   `json:"kind,omitempty"`
 }
 
 type rsRunParams struct {
@@ -182,6 +184,10 @@ func runRestorePreflight(ctx context.Context, cfg Config, params json.RawMessage
 	}
 	pr(50, "checking target")
 	rep := preflight(p)
+	for _, e := range missingTools(p.Kind) {
+		rep.Errors = append(rep.Errors, e)
+	}
+	rep.OK = len(rep.Errors) == 0
 	out := "preflight passed"
 	if !rep.OK {
 		out = "preflight failed: " + strings.Join(rep.Errors, "; ")
@@ -434,12 +440,18 @@ func runRestoreTest(ctx context.Context, cfg Config, params json.RawMessage, pr 
 		}
 		pr(70, "verifying checksums")
 		v := verifyTree(sandbox)
+		pr(85, "checking database dumps")
+		dbOK, dbErrs := checkDumps(ctx, sandbox)
+		v.Errors = append(v.Errors, dbErrs...)
 		status := "passed"
 		if len(v.Errors) > 0 || v.Files == 0 {
 			status = "failed"
 		}
 		res := map[string]any{"status": status, "integrity_ok": status == "passed", "files_verified": v.Files, "bytes_verified": v.Bytes,
 			"checksum": v.Checksum, "samples": v.Samples, "errors": v.Errors, "duration_seconds": int(time.Since(started).Seconds())}
+		if dbOK != nil {
+			res["db_consistent"] = *dbOK
+		}
 		pr(100, "restore test "+status)
 		msg := fmt.Sprintf("restore test %s: %d files, %d bytes verified", status, v.Files, v.Bytes)
 		if status == "failed" {
@@ -450,4 +462,74 @@ func runRestoreTest(ctx context.Context, cfg Config, params json.RawMessage, pr 
 		}
 		return opResult{Output: msg, Result: res}, nil
 	})
+}
+
+// missingTools lists binaries a restore of this kind needs but the target lacks.
+func missingTools(kind string) []string {
+	var out []string
+	if !lookPath("restic") {
+		out = append(out, "restic is not installed on the target server")
+	}
+	switch kind {
+	case "postgres":
+		if !lookPath("pg_restore") {
+			out = append(out, "pg_restore is not installed on the target server (install the PostgreSQL client)")
+		}
+	case "mysql":
+		if !lookPath("mysql") && !lookPath("mariadb") {
+			out = append(out, "mysql/mariadb client is not installed on the target server")
+		}
+	}
+	return out
+}
+
+// checkDumps validates database dumps restored into the sandbox: PostgreSQL
+// archives must list cleanly with pg_restore --list, MySQL dumps must end with
+// mysqldump's completion marker. Returns nil when no dumps were found.
+func checkDumps(ctx context.Context, root string) (*bool, []string) {
+	var errs []string
+	found := false
+	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		name := d.Name()
+		switch {
+		case strings.HasPrefix(name, "postgres-") && strings.HasSuffix(name, ".dump"):
+			found = true
+			if !lookPath("pg_restore") {
+				errs = append(errs, "pg_restore not installed: cannot check "+name)
+				return nil
+			}
+			c, cancel := context.WithTimeout(ctx, 5*time.Minute)
+			defer cancel()
+			if out, err := exec.CommandContext(c, "pg_restore", "--list", path).CombinedOutput(); err != nil {
+				errs = append(errs, fmt.Sprintf("%s: archive unreadable: %s", name, limit(strings.TrimSpace(string(out)), 300)))
+			}
+		case strings.HasPrefix(name, "mysql-") && strings.HasSuffix(name, ".sql"):
+			found = true
+			f, err := os.Open(path)
+			if err != nil {
+				errs = append(errs, name+": "+err.Error())
+				return nil
+			}
+			defer f.Close()
+			st, _ := f.Stat()
+			off := int64(0)
+			if st != nil && st.Size() > 4096 {
+				off = st.Size() - 4096
+			}
+			buf := make([]byte, 4096)
+			n, _ := f.ReadAt(buf, off)
+			if !bytes.Contains(buf[:n], []byte("Dump completed")) {
+				errs = append(errs, name+": dump is truncated (no completion marker)")
+			}
+		}
+		return nil
+	})
+	if !found {
+		return nil, nil
+	}
+	ok := len(errs) == 0
+	return &ok, errs
 }

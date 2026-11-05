@@ -100,7 +100,7 @@ func (a *API) triggerRestore(w http.ResponseWriter, r *http.Request) {
 	if in.DryRun {
 		op, err := a.queueBackupOp(ctx, in.TargetServerID, "restore.preflight", operations.RestorePreflightParams{
 			DestinationID: rp.DestinationID, SnapshotID: rp.SnapshotID, Mode: in.Mode, TargetPath: in.TargetPath,
-			Paths: in.Paths, SizeBytes: rp.SizeBytes, Overwrite: in.Overwrite}, by, "")
+			Paths: in.Paths, SizeBytes: rp.SizeBytes, Overwrite: in.Overwrite, Kind: restoreKind(rp.Kind)}, by, "")
 		if err != nil {
 			writeError(w, 400, "invalid restore parameters")
 			return
@@ -288,6 +288,7 @@ func (a *API) restoreEngine(ctx context.Context) {
 		a.monitorRestoreJobs(c)
 		a.monitorRestoreTests(c)
 		a.monitorSnapshots(c)
+		a.expireSnapshots(c)
 		if time.Since(lastSched) > 10*time.Minute {
 			lastSched = time.Now()
 			if _, err := a.store.WithBackupEngineLock(c, func() error { return a.scheduleRestoreTests(c) }); err != nil {
@@ -444,3 +445,31 @@ func (a *API) scheduleRestoreTests(ctx context.Context) error {
 }
 
 var _ = strconv.Itoa
+
+// expireSnapshots queues deletion of available snapshots whose expires_at has
+// passed (snapshot retention).
+func (a *API) expireSnapshots(ctx context.Context) {
+	rows, err := a.store.DB.QueryContext(ctx, `SELECT id::text, server_id::text, kind, provider, volume, name FROM snapshots
+WHERE status='available' AND expires_at IS NOT NULL AND expires_at <= now() ORDER BY expires_at LIMIT 50`)
+	if err != nil {
+		return
+	}
+	type exp struct{ id, server, kind, provider, volume, name string }
+	var xs []exp
+	for rows.Next() {
+		var x exp
+		if rows.Scan(&x.id, &x.server, &x.kind, &x.provider, &x.volume, &x.name) == nil {
+			xs = append(xs, x)
+		}
+	}
+	rows.Close()
+	for _, x := range xs {
+		op, err := a.queueBackupOp(ctx, x.server, "snapshot.delete", operations.SnapshotParams{SnapshotID: x.id, Kind: x.kind,
+			Provider: x.provider, Volume: x.volume, Name: x.name}, "retention:snapshots", "snapshot-expire-"+x.id)
+		if err != nil {
+			log.Printf("snapshot expiry %s: %v", x.id, err)
+			continue
+		}
+		_ = a.store.SetSnapshotOperation(ctx, x.id, "deleting", op.ID)
+	}
+}
