@@ -187,6 +187,27 @@ func (s *Store) AutoResolveAlert(ctx context.Context, serverID, metric string) e
 	return err
 }
 
+// ResolveOpenAlerts resolves unresolved alerts for a server and metric and
+// returns the alerts it resolved so recoveries can be notified.
+func (s *Store) ResolveOpenAlerts(ctx context.Context, serverID, metric string) ([]Alert, error) {
+	rows, err := s.DB.QueryContext(ctx, `UPDATE alerts SET status='resolved', resolved_at=now()
+		WHERE server_id=$1 AND metric=$2 AND status<>'resolved' RETURNING id, title, severity, metric`, serverID, metric)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Alert
+	for rows.Next() {
+		sid := serverID
+		a := Alert{ServerID: &sid, Status: "resolved"}
+		if err := rows.Scan(&a.ID, &a.Title, &a.Severity, &a.Metric); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
 // ListAlertRules returns every rule.
 func (s *Store) ListAlertRules(ctx context.Context) ([]AlertRule, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT id,name,metric,operator,threshold,duration_seconds,severity,enabled,created_at FROM alert_rules ORDER BY created_at`)

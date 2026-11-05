@@ -17,6 +17,8 @@ type ServerChannel struct {
 	Type    string            `json:"type"`
 	Enabled bool              `json:"enabled"`
 	Config  map[string]string `json:"config"`
+	// SecretsSet marks which secret fields hold a stored value (responses only).
+	SecretsSet map[string]bool `json:"secrets_set,omitempty"`
 }
 
 // ServerEvents selects which event classes are delivered.
@@ -91,7 +93,12 @@ func (s *Store) SaveServerNotifications(ctx context.Context, n *ServerNotificati
 	if n.Channels == nil {
 		n.Channels = []ServerChannel{}
 	}
-	ch, _ := json.Marshal(n.Channels)
+	clean := make([]ServerChannel, len(n.Channels))
+	for i, c := range n.Channels {
+		c.SecretsSet = nil
+		clean[i] = c
+	}
+	ch, _ := json.Marshal(clean)
 	ev, _ := json.Marshal(n.Events)
 	return s.DB.QueryRowContext(ctx, `INSERT INTO server_notifications (server_id,inherit_global,channels_json,events_json,updated_at)
 VALUES ($1,$2,$3::jsonb,$4::jsonb,now())

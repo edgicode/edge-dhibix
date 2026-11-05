@@ -90,6 +90,29 @@ func (a *API) evaluateAlerts(ctx context.Context, ev *alertEvaluator, now time.T
 	rows.Close()
 
 	var created []store.Alert
+	var events []alertEvent
+	srvRules := a.loadServerRules(ctx, servers)
+	resolve := func(serverID, metric string) {
+		als, err := a.store.ResolveOpenAlerts(ctx, serverID, metric)
+		if err != nil {
+			log.Printf("alerts: resolve: %v", err)
+			return
+		}
+		for _, al := range als {
+			events = append(events, alertEvent{Alert: al, Resolved: true})
+		}
+	}
+	raiseCustom := func(s Server, metric, severity string, value, threshold float64, title, msg string) {
+		sid, v, th := s.ID, value, threshold
+		al := store.Alert{ServerID: &sid, Metric: metric, Severity: severity, Title: title, Message: msg, Value: &v, Threshold: &th}
+		ok, err := a.store.CreateAlert(ctx, &al)
+		if err != nil {
+			log.Printf("alerts: create: %v", err)
+		} else if ok {
+			al.ServerName = s.Name
+			created = append(created, al)
+		}
+	}
 	raise := func(s Server, rule store.AlertRule, value float64, title, msg string) {
 		sid, rid, v, th := s.ID, rule.ID, value, rule.Threshold
 		al := store.Alert{ServerID: &sid, RuleID: &rid, Metric: rule.Metric, Severity: rule.Severity, Title: title, Message: msg, Value: &v, Threshold: &th}
@@ -103,6 +126,10 @@ func (a *API) evaluateAlerts(ctx context.Context, ev *alertEvaluator, now time.T
 	}
 
 	for _, s := range servers {
+		if sr := srvRules[s.ID]; sr != nil && !sr.InheritGlobal {
+			a.evalServerOverrides(ctx, ev, s, sr, now, raiseCustom, resolve)
+			continue
+		}
 		// Agent offline: heartbeat age in seconds.
 		if rs := byMetric["agent_offline"]; len(rs) > 0 && s.LastSeen != nil {
 			age := now.Sub(*s.LastSeen).Seconds()
@@ -116,7 +143,7 @@ func (a *API) evaluateAlerts(ctx context.Context, ev *alertEvaluator, now time.T
 				}
 			}
 			if !breached {
-				_ = a.store.AutoResolveAlert(ctx, s.ID, "agent_offline")
+				resolve(s.ID, "agent_offline")
 			}
 		}
 		if len(byMetric["cpu"])+len(byMetric["memory"])+len(byMetric["disk"]) == 0 {
@@ -152,7 +179,7 @@ func (a *API) evaluateAlerts(ctx context.Context, ev *alertEvaluator, now time.T
 				}
 			}
 			if !breached {
-				_ = a.store.AutoResolveAlert(ctx, s.ID, metric)
+				resolve(s.ID, metric)
 			}
 		}
 	}
@@ -191,9 +218,10 @@ func (a *API) evaluateAlerts(ctx context.Context, ev *alertEvaluator, now time.T
 		}
 	}
 
-	if len(created) > 0 {
-		a.dispatchAlerts(ctx, created)
+	for _, al := range created {
+		events = append(events, alertEvent{Alert: al})
 	}
+	a.routeAlertEvents(ctx, events, srvRules, now)
 	return nil
 }
 

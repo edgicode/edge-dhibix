@@ -125,6 +125,58 @@ func ValidateChannel(c *store.ServerChannel) error {
 	return nil
 }
 
+// SecretMask replaces stored secret values in API responses.
+const SecretMask = "••••••••"
+
+// channelSecretKeys lists the config keys treated as credentials per channel type.
+var channelSecretKeys = map[string][]string{
+	"telegram": {"bot_token"}, "discord": {"webhook_url"}, "slack": {"webhook_url"},
+	"webhook": {"webhook_url"}, "pagerduty": {"routing_key"},
+}
+
+// RedactNotifications returns a copy with secret values masked and SecretsSet filled.
+func RedactNotifications(n *store.ServerNotifications) *store.ServerNotifications {
+	out := *n
+	out.Channels = make([]store.ServerChannel, len(n.Channels))
+	for i, c := range n.Channels {
+		cfg := make(map[string]string, len(c.Config))
+		for k, v := range c.Config {
+			cfg[k] = v
+		}
+		set := map[string]bool{}
+		for _, k := range channelSecretKeys[c.Type] {
+			set[k] = cfg[k] != ""
+			if cfg[k] != "" {
+				cfg[k] = SecretMask
+			}
+		}
+		c.Config, c.SecretsSet = cfg, set
+		out.Channels[i] = c
+	}
+	return &out
+}
+
+// MergeChannelSecrets keeps the stored secret for any secret field sent empty or masked.
+func MergeChannelSecrets(c *store.ServerChannel, stored []store.ServerChannel) {
+	if c.Config == nil {
+		c.Config = map[string]string{}
+	}
+	for _, k := range channelSecretKeys[c.Type] {
+		v := strings.TrimSpace(c.Config[k])
+		if v != "" && v != SecretMask {
+			continue
+		}
+		c.Config[k] = ""
+		for _, old := range stored {
+			if old.Type == c.Type && old.Config[k] != "" {
+				c.Config[k] = old.Config[k]
+				break
+			}
+		}
+	}
+	c.SecretsSet = nil
+}
+
 func (a *API) getServerNotifications(w http.ResponseWriter, r *http.Request) {
 	id, _, ok := a.serverUUID(w, r)
 	if !ok {
@@ -135,7 +187,7 @@ func (a *API) getServerNotifications(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "database error")
 		return
 	}
-	writeJSON(w, 200, n)
+	writeJSON(w, 200, RedactNotifications(n))
 }
 
 func (a *API) putServerNotifications(w http.ResponseWriter, r *http.Request) {
@@ -152,7 +204,13 @@ func (a *API) putServerNotifications(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 422, "at most 20 channels")
 		return
 	}
+	stored, err := a.store.GetServerNotifications(r.Context(), id)
+	if err != nil {
+		writeError(w, 500, "database error")
+		return
+	}
 	for i := range in.Channels {
+		MergeChannelSecrets(&in.Channels[i], stored.Channels)
 		// Disabled channels may be saved incomplete; enabled ones must be valid.
 		if err := ValidateChannel(&in.Channels[i]); err != nil && in.Channels[i].Enabled {
 			writeError(w, 422, err.Error())
