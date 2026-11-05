@@ -194,6 +194,7 @@ func main() {
 	// running it in several processes is safe.
 	if !strings.EqualFold(os.Getenv("RUN_BACKUP_ENGINE"), "false") {
 		go api.backupEngine(context.Background())
+		go api.restoreEngine(context.Background())
 	}
 
 	// Cross-replica live updates via PostgreSQL LISTEN/NOTIFY. Disable with
@@ -279,6 +280,9 @@ func (a *API) routes() http.Handler {
 			a.terminalRoutes(r)
 			a.maintenanceRoutes(r)
 			a.backupRoutes(r)
+			a.restoreRoutes(r)
+			a.snapshotRoutes(r)
+			a.disasterRecoveryRoutes(r)
 		})
 	})
 	return r

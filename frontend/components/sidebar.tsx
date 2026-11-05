@@ -3,7 +3,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   Activity, AlertTriangle, ArrowLeft, Boxes, Container, DatabaseBackup, FolderOpen, Gauge, HardDrive,
-  HeartPulse, LayoutDashboard, ListTree, Network, ScrollText, Server, Settings, ShieldCheck, SquareTerminal, Users, Cog, Package, Wrench,
+  HeartPulse, LayoutDashboard, LifeBuoy, ListTree, Network, ScrollText, Server, Settings, ShieldCheck, SquareTerminal, Users, Cog, Package, Wrench,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
@@ -17,6 +17,7 @@ const globalItems: NavItem[] = [
   { label: "Alerts", href: "/alerts", icon: AlertTriangle },
   { label: "Maintenance", href: "/maintenance", icon: Wrench },
   { label: "Backups", href: "/backups", icon: DatabaseBackup },
+  { label: "Disaster recovery", href: "/disaster-recovery", icon: LifeBuoy },
   { label: "Activity", href: "/activity", icon: ScrollText },
   { label: "Users", href: "/users", icon: Users },
   { label: "Settings", href: "/settings", icon: Settings },

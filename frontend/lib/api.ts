@@ -605,3 +605,64 @@ export const backup = {
   markRead: () => api("/backups/notifications/read", j({})),
   forServer: (id:string) => api<{stats:BackupStats; jobs:BackupJob[]; recovery_points:RecoveryPoint[]; policies:BackupPolicy[]; next_scheduled?:string}>(`/servers/${id}/backups`),
 };
+
+// ---------------------------------------------------------------- Phase 8: restore, snapshots, disaster recovery
+export type RestoreJob = { id:string; recovery_point_id:string; source_server_id:string; target_server_id:string; destination_id:string; snapshot_id:string;
+  kind:string; mode:"original"|"alternate"; target_path:string; paths:string[]; targets:string[]; target_database:string; overwrite:boolean; operation_id?:string;
+  status:string; progress:number; message:string; error:string; output:string; files_restored:number; bytes_restored:number; preflight:Record<string,unknown>;
+  requested_by:string; confirmed_by:string; created_at:string; started_at?:string; finished_at?:string };
+export type RestoreTest = { id:string; recovery_point_id:string; policy_id?:string; server_id:string; destination_id:string; snapshot_id:string; kind:string;
+  trigger:string; status:string; operation_id?:string; integrity_ok:boolean; files_verified:number; bytes_verified:number; db_consistent?:boolean;
+  duration_seconds:number; backup_age_seconds:number; details:Record<string,unknown>; error:string; requested_by:string; created_at:string; finished_at?:string };
+export type RestoreRequest = { target_server_id?:string; mode:"original"|"alternate"; target_path?:string; paths?:string[]; targets?:string[];
+  target_database?:string; overwrite?:boolean; dry_run?:boolean };
+export type ServerSnapshot = { id:string; server_id:string; name:string; kind:string; provider:string; volume:string; external_id:string; size_bytes:number;
+  status:string; operation_id?:string; description:string; error:string; expires_at?:string; created_by:string; created_at:string; updated_at:string };
+export type PlanStep = { title:string; detail:string; server_id?:string; kind?:string };
+export type PlanContact = { name:string; role:string; phone?:string; email?:string };
+export type RecoveryPlan = { id:string; name:string; description:string; tier:"tier1"|"tier2"|"tier3"; server_ids:string[]; group_ids:string[];
+  rpo_minutes:number; rto_minutes:number; priority:number; depends_on:string[]; steps:PlanStep[]; contacts:PlanContact[]; notes:string;
+  created_by:string; created_at:string; updated_at:string };
+export type RunStepState = PlanStep & { done:boolean; done_at?:string; done_by?:string; note?:string };
+export type RecoveryRun = { id:string; plan_id:string; kind:"drill"|"incident"; status:string; steps:RunStepState[]; rpo_minutes:number; rto_minutes:number;
+  data_loss_seconds?:number; notes?:string; started_by:string; started_at:string; finished_at?:string };
+export type ServerRPO = { server_id:string; name:string; tier:string; rpo_minutes:number; last_backup_at?:string; age_seconds?:number; compliant:boolean;
+  verification:string; last_restore_test_at?:string; last_restore_test_passed?:boolean };
+export type DRHub = { server_count:number; rpo_compliant:number; rpo_compliance_pct:number; tiers:Record<string,number>; active_drills:number;
+  active_incidents:number; unverified_points:number; restore_tests_30d:number; restore_passed_30d:number; plans:number; servers:ServerRPO[] };
+export const restore = {
+  run: (serverId:string, rpId:string, r:RestoreRequest) => api<{job?:RestoreJob; operation:Operation; dry_run?:boolean}>(`/servers/${serverId}/backups/recovery-points/${rpId}/restore`, j(r)),
+  test: (serverId:string, rpId:string) => api<{test:RestoreTest; operation:Operation}>(`/servers/${serverId}/backups/recovery-points/${rpId}/test`, j({})),
+  jobs: (q:{server_id?:string; status?:string; limit?:string} = {}) => api<{jobs:RestoreJob[]}>(`/restore/jobs${bq(q)}`),
+  job: (id:string) => api<RestoreJob | {job:RestoreJob; operation?:Operation}>(`/restore/jobs/${id}`),
+  cancel: (id:string) => api(`/restore/jobs/${id}/cancel`, j({})),
+  tests: (q:{server_id?:string; policy_id?:string; limit?:string} = {}) => api<{tests:RestoreTest[]}>(`/restore/tests${bq(q)}`),
+  intervals: () => api<{intervals:Record<string,number> | {policy_id:string; days:number}[]}>("/backups/policies/restore-test-intervals"),
+  setInterval: (policyId:string, days:number) => api<{days:number}>(`/backups/policies/${policyId}/restore-test-interval`, { method:"PUT", body: JSON.stringify({ days }) }),
+};
+export const snapshots = {
+  list: (serverId:string, kind = "") => api<{snapshots:ServerSnapshot[]}>(`/servers/${serverId}/snapshots${bq({ kind })}`),
+  create: (serverId:string, s:{kind:string; provider:string; volume:string; name:string; description:string}) =>
+    api<{snapshot:ServerSnapshot; operation:Operation}>(`/servers/${serverId}/snapshots`, j(s)),
+  discover: (serverId:string) => api<{operation:Operation}>(`/servers/${serverId}/snapshots/discover`, j({})),
+  rollback: (serverId:string, id:string) => api<{operation:Operation}>(`/servers/${serverId}/snapshots/${id}/rollback`, j({})),
+  remove: (serverId:string, id:string) => api(`/servers/${serverId}/snapshots/${id}`, { method:"DELETE" }),
+};
+export const dr = {
+  hub: () => api<DRHub>("/disaster-recovery/hub"),
+  plans: () => api<{plans:RecoveryPlan[]; runs:RecoveryRun[]}>("/disaster-recovery/plans"),
+  plan: (id:string) => api<{plan:RecoveryPlan; runs:RecoveryRun[]}>(`/disaster-recovery/plans/${id}`),
+  savePlan: (p:Partial<RecoveryPlan>, id?:string) => api<RecoveryPlan>(id ? `/disaster-recovery/plans/${id}` : "/disaster-recovery/plans", { method: id ? "PUT" : "POST", body: JSON.stringify(p) }),
+  removePlan: (id:string) => api(`/disaster-recovery/plans/${id}`, { method:"DELETE" }),
+  startRun: (planId:string, kind:"drill"|"incident") => api<RecoveryRun>(`/disaster-recovery/plans/${planId}/runs`, j({ kind })),
+  run: (id:string) => api<{run:RecoveryRun; plan?:RecoveryPlan}>(`/disaster-recovery/runs/${id}`),
+  step: (runId:string, idx:number, done:boolean, note = "") => api<RecoveryRun>(`/disaster-recovery/runs/${runId}/steps/${idx}`, j({ done, note })),
+  finish: (runId:string, status:"passed"|"failed"|"aborted", notes = "") => api<RecoveryRun>(`/disaster-recovery/runs/${runId}/finish`, j({ status, notes })),
+  /** Downloads the Markdown report (not JSON, so it bypasses api()). */
+  exportRun: async (runId:string) => {
+    const token = typeof window !== "undefined" ? getStoredToken() : null;
+    const res = await fetch(`${API_URL}/api/v1/disaster-recovery/runs/${runId}/export`, { headers: token ? { Authorization: `Bearer ${token}` } : {}, cache: "no-store" });
+    if (!res.ok) throw new Error(`Export failed (${res.status})`);
+    return res.text();
+  },
+};

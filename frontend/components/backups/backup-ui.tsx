@@ -6,6 +6,8 @@ import React, { useState } from "react";
 import { backup, BackupDestination, BackupJob, BackupStats, RecoveryPoint, Server } from "../../lib/api";
 import { ConfirmDialog, ConfirmSpec, Modal, errMsg, pillFor } from "../admin/admin-ui";
 import { fmtTime, serverName } from "../maintenance/maint-ui";
+import { RestoreModal } from "../recovery/restore-ui";
+import { restore } from "../../lib/api";
 
 export const fmtBytes = (n?: number) => {
   if (!n) return "0 B";
@@ -114,6 +116,7 @@ function JobDetail({ id, onClose }: { id: string; onClose: () => void }) {
 export function RecoveryPointsTable({ points, servers, destinations, onChanged, keepIds, empty = "No recovery points yet." }:
   { points: RecoveryPoint[]; servers: Server[]; destinations: BackupDestination[]; onChanged: (msg: string) => void; keepIds?: Set<string>; empty?: string }) {
   const [confirm, setConfirm] = useState<ConfirmSpec | null>(null);
+  const [restoring, setRestoring] = useState<RecoveryPoint | null>(null);
   if (!points.length) return <p className="muted" style={{ fontSize: 13 }}>{empty}</p>;
   const lock = (p: RecoveryPoint) => {
     if (p.locked) {
@@ -147,13 +150,16 @@ export function RecoveryPointsTable({ points, servers, destinations, onChanged, 
             <td style={{ whiteSpace: "nowrap" }}>
               {p.status === "available" && <>
                 <button type="button" className="btn secondary" onClick={() => backup.verify(p.id).then(() => onChanged("Integrity check queued on the server's agent.")).catch((e) => onChanged(errMsg(e)))}>Verify</button>{" "}
-                <button type="button" className="btn secondary" onClick={() => lock(p)}>{p.locked ? "Unlock" : "Lock"}</button>
+                <button type="button" className="btn secondary" onClick={() => lock(p)}>{p.locked ? "Unlock" : "Lock"}</button>{" "}
+                <button type="button" className="btn secondary" onClick={() => restore.test(p.server_id, p.id).then(() => onChanged("Restore test queued: it restores into an isolated sandbox and cleans up afterwards.")).catch((e) => onChanged(errMsg(e)))}>Test restore</button>{" "}
+                <button type="button" className="btn" onClick={() => setRestoring(p)}>Restore</button>
               </>}
             </td>
           </tr>
         ))}</tbody>
       </table></div>
       <ConfirmDialog spec={confirm} onClose={() => setConfirm(null)} onDone={onChanged} />
+      {restoring && <RestoreModal point={restoring} servers={servers} onClose={() => setRestoring(null)} onDone={onChanged} />}
     </>
   );
 }

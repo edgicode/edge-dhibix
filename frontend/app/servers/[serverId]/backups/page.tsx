@@ -6,22 +6,24 @@ import React, { use, useState } from "react";
 import Link from "next/link";
 import { Plus } from "lucide-react";
 import { ModulePage } from "../../../../components/module-page";
-import { api, backup, BackupDestination, Server, ServerGroup, maint } from "../../../../lib/api";
+import { api, backup, restore, BackupDestination, Server, ServerGroup, maint } from "../../../../lib/api";
 import { ErrorBanner, NoticeBanner, RefreshButton, errMsg, pillFor, useAgentData } from "../../../../components/admin/admin-ui";
 import { fmtTime } from "../../../../components/maintenance/maint-ui";
 import { JobsTable, RecoveryPointsTable, StatCards } from "../../../../components/backups/backup-ui";
 import { PolicyEditor } from "../../../../components/backups/policy-editor";
+import { RestoreJobsTable, RestoreTestSummary, RestoreTestsTable, SnapshotManager } from "../../../../components/recovery/restore-ui";
 
 export default function ServerBackups({ params }: { params: Promise<{ serverId: string }> }) {
   const { serverId } = use(params);
   const [notice, setNotice] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const d = useAgentData(async () => {
-    const [info, servers, groups, dests] = await Promise.all([
+    const [info, servers, groups, dests, rjobs, rtests] = await Promise.all([
       backup.forServer(serverId), api<Server[]>("/servers").catch(() => [] as Server[]),
       maint.groups().catch(() => ({ groups: [] as ServerGroup[] })), backup.destinations().catch(() => ({ destinations: [] as BackupDestination[] })),
+      restore.jobs({ server_id: serverId, limit: "50" }).catch(() => ({ jobs: [] })), restore.tests({ server_id: serverId, limit: "50" }).catch(() => ({ tests: [] })),
     ]);
-    return { info, servers: servers || [], groups: groups.groups || [], dests: dests.destinations || [] };
+    return { info, servers: servers || [], groups: groups.groups || [], dests: dests.destinations || [], rjobs: rjobs.jobs || [], rtests: rtests.tests || [] };
   }, [serverId], 10000);
   const x = d.data;
   const servers = x?.servers || [];
@@ -69,6 +71,16 @@ export default function ServerBackups({ params }: { params: Promise<{ serverId: 
         <h2 style={{ fontSize: 16, marginTop: 0 }}>Recovery points</h2>
         <RecoveryPointsTable points={x?.info.recovery_points || []} servers={servers} destinations={dests} onChanged={done} empty="No recovery points for this server yet." />
       </div>
+      <div className="card" style={{ marginBottom: 12 }}>
+        <h2 style={{ fontSize: 16, marginTop: 0 }}>Restores</h2>
+        <RestoreJobsTable jobs={x?.rjobs || []} servers={servers} onChanged={done} empty="No restores to or from this server." />
+      </div>
+      <div className="card" style={{ marginBottom: 12 }}>
+        <h2 style={{ fontSize: 16, marginTop: 0 }}>Restore tests</h2>
+        <RestoreTestSummary tests={x?.rtests || []} />
+        <RestoreTestsTable tests={x?.rtests || []} servers={servers} empty="No restore tests yet. Use Test restore on a recovery point." />
+      </div>
+      <SnapshotManager serverId={serverId} onChanged={done} />
       <div className="card">
         <h2 style={{ fontSize: 16, marginTop: 0 }}>History</h2>
         <JobsTable jobs={jobs.filter((j) => !active.includes(j))} servers={servers} destinations={dests} onChanged={done} empty="No past backups on this server." />

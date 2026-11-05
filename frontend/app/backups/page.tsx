@@ -4,15 +4,16 @@
 
 import React, { useState } from "react";
 import { Shell } from "../../components/shell";
-import { api, backup, BackupDestination, BackupPolicy, Server, ServerGroup, maint } from "../../lib/api";
+import { api, backup, restore, BackupDestination, BackupPolicy, Server, ServerGroup, maint } from "../../lib/api";
 import { ConfirmDialog, ConfirmSpec, ErrorBanner, NoticeBanner, RefreshButton, Tabs, errMsg, pillFor, useAgentData } from "../../components/admin/admin-ui";
 import { fmtTime, serverName } from "../../components/maintenance/maint-ui";
 import { JobsTable, RecoveryPointsTable, StatCards, fmtBytes } from "../../components/backups/backup-ui";
 import { PolicyEditor } from "../../components/backups/policy-editor";
 import { DestinationEditor } from "../../components/backups/destination-editor";
 import { Plus } from "lucide-react";
+import { RestoreJobsTable, RestoreTestSummary, RestoreTestsTable } from "../../components/recovery/restore-ui";
 
-type Tab = "overview" | "policies" | "destinations" | "jobs" | "points" | "notifications";
+type Tab = "overview" | "policies" | "destinations" | "jobs" | "points" | "restores" | "notifications";
 
 export default function BackupsPage() {
   const [tab, setTab] = useState<Tab>("overview");
@@ -31,10 +32,11 @@ export default function BackupsPage() {
       backup.stats(), backup.kinds().catch(() => null), backup.destinations(), backup.policies(),
       backup.jobs({ limit: "200" }), backup.recoveryPoints({ limit: "500" }), backup.notifications().catch(() => ({ notifications: [] })),
     ]);
+    const [rjobs, rtests] = await Promise.all([restore.jobs({ limit: "100" }).catch(() => ({ jobs: [] })), restore.tests({ limit: "200" }).catch(() => ({ tests: [] }))]);
     return {
       servers: servers || [], groups: groups.groups || [], stats: stats.stats, next: stats.next_scheduled, kinds,
       dests: dests.destinations || [], policies: policies.policies || [], jobs: jobs.jobs || [], points: points.recovery_points || [],
-      notes: notes.notifications || [],
+      notes: notes.notifications || [], rjobs: rjobs.jobs || [], rtests: rtests.tests || [],
     };
   }, [], 15000);
   const x = d.data;
