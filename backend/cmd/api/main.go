@@ -301,6 +301,7 @@ func (a *API) routes() http.Handler {
 			a.globalSettingsRoutes(r)
 			a.alertRoutes(r)
 			a.observabilityRoutes(r)
+			a.phase9BalanceRoutes(r)
 		})
 	})
 	return r

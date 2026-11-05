@@ -5,6 +5,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strconv"
 	"strings"
@@ -13,22 +14,26 @@ import (
 
 // Alert is one raised alert.
 type Alert struct {
-	ID             string     `json:"id"`
-	ServerID       *string    `json:"server_id,omitempty"`
-	ServerName     string     `json:"server_name,omitempty"`
-	ServerHost     string     `json:"server_host,omitempty"`
-	RuleID         *string    `json:"rule_id,omitempty"`
-	Metric         string     `json:"metric"`
-	Severity       string     `json:"severity"`
-	Title          string     `json:"title"`
-	Message        string     `json:"message"`
-	Value          *float64   `json:"value,omitempty"`
-	Threshold      *float64   `json:"threshold,omitempty"`
-	Status         string     `json:"status"`
-	CreatedAt      time.Time  `json:"created_at"`
-	AcknowledgedAt *time.Time `json:"acknowledged_at,omitempty"`
-	AcknowledgedBy string     `json:"acknowledged_by,omitempty"`
-	ResolvedAt     *time.Time `json:"resolved_at,omitempty"`
+	ID              string     `json:"id"`
+	ServerID        *string    `json:"server_id,omitempty"`
+	ServerName      string     `json:"server_name,omitempty"`
+	ServerHost      string     `json:"server_host,omitempty"`
+	RuleID          *string    `json:"rule_id,omitempty"`
+	Metric          string     `json:"metric"`
+	Severity        string     `json:"severity"`
+	Title           string     `json:"title"`
+	Message         string     `json:"message"`
+	Value           *float64   `json:"value,omitempty"`
+	Threshold       *float64   `json:"threshold,omitempty"`
+	Status          string     `json:"status"`
+	CreatedAt       time.Time  `json:"created_at"`
+	AcknowledgedAt  *time.Time `json:"acknowledged_at,omitempty"`
+	AcknowledgedBy  string     `json:"acknowledged_by,omitempty"`
+	ResolvedAt      *time.Time `json:"resolved_at,omitempty"`
+	AssignedTo      string     `json:"assigned_to,omitempty"`
+	AssignedAt      *time.Time `json:"assigned_at,omitempty"`
+	EscalationLevel int        `json:"escalation_level"`
+	EscalatedAt     *time.Time `json:"escalated_at,omitempty"`
 }
 
 // AlertFilter narrows ListAlerts.
@@ -60,14 +65,21 @@ type AlertRule struct {
 	CreatedAt       time.Time `json:"created_at"`
 }
 
-const alertCols = `a.id,a.server_id,COALESCE(s.name,''),COALESCE(s.host,''),a.rule_id,a.metric,a.severity,a.title,a.message,a.value,a.threshold,a.status,a.created_at,a.acknowledged_at,COALESCE(a.acknowledged_by,''),a.resolved_at`
+const alertCols = `a.id,a.server_id,COALESCE(s.name,''),COALESCE(s.host,''),a.rule_id,a.metric,a.severity,a.title,a.message,a.value,a.threshold,a.status,a.created_at,a.acknowledged_at,COALESCE(a.acknowledged_by,''),a.resolved_at,a.assigned_to,a.assigned_at,a.escalation_level,a.escalated_at`
 
 func scanAlert(r scanner) (Alert, error) {
 	var a Alert
 	var sid, rid sql.NullString
 	var v, t sql.NullFloat64
-	var ack, res sql.NullTime
-	err := r.Scan(&a.ID, &sid, &a.ServerName, &a.ServerHost, &rid, &a.Metric, &a.Severity, &a.Title, &a.Message, &v, &t, &a.Status, &a.CreatedAt, &ack, &a.AcknowledgedBy, &res)
+	var ack, res, asg, esc sql.NullTime
+	err := r.Scan(&a.ID, &sid, &a.ServerName, &a.ServerHost, &rid, &a.Metric, &a.Severity, &a.Title, &a.Message, &v, &t, &a.Status, &a.CreatedAt, &ack, &a.AcknowledgedBy, &res,
+		&a.AssignedTo, &asg, &a.EscalationLevel, &esc)
+	if asg.Valid {
+		a.AssignedAt = &asg.Time
+	}
+	if esc.Valid {
+		a.EscalatedAt = &esc.Time
+	}
 	if sid.Valid {
 		a.ServerID = &sid.String
 	}
@@ -293,4 +305,71 @@ func (s *Store) RecentFailures(ctx context.Context, kind string, since time.Time
 		out = append(out, f)
 	}
 	return out, rows.Err()
+}
+
+// AssignAlert sets (or clears with "") the owner of an unresolved alert.
+func (s *Store) AssignAlert(ctx context.Context, alertID, assignee string) error {
+	return rowsChanged(s.DB.ExecContext(ctx, `UPDATE alerts SET assigned_to=$2,
+		assigned_at=CASE WHEN $2='' THEN NULL ELSE now() END WHERE id=$1 AND status<>'resolved'`, alertID, assignee))
+}
+
+// EscalateStaleAlerts bumps the escalation level of active (unacknowledged)
+// alerts whose last escalation (or creation) is older than after, up to
+// maxLevel. Warnings/info escalate to critical on the first bump. Returns the
+// escalated alerts.
+func (s *Store) EscalateStaleAlerts(ctx context.Context, after time.Duration, maxLevel int) ([]Alert, error) {
+	rows, err := s.DB.QueryContext(ctx, `UPDATE alerts a SET escalation_level=a.escalation_level+1, escalated_at=now(),
+		severity=CASE WHEN a.escalation_level+1>=1 THEN 'critical' ELSE a.severity END
+		FROM (SELECT id FROM alerts WHERE status='active' AND escalation_level<$2
+			AND COALESCE(escalated_at, created_at) <= now() - make_interval(secs => $1)) x
+		WHERE a.id=x.id RETURNING a.id, a.server_id, a.title, a.message, a.severity, a.metric, a.escalation_level, a.assigned_to`,
+		after.Seconds(), maxLevel)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Alert
+	for rows.Next() {
+		var a Alert
+		var sid sql.NullString
+		if err := rows.Scan(&a.ID, &sid, &a.Title, &a.Message, &a.Severity, &a.Metric, &a.EscalationLevel, &a.AssignedTo); err != nil {
+			return nil, err
+		}
+		if sid.Valid {
+			a.ServerID = &sid.String
+		}
+		a.Status = "active"
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// LatestFailedServices returns the failed systemd units from the newest
+// successful service.list operation of a server (nil if none recorded).
+func (s *Store) LatestFailedServices(ctx context.Context, serverID string) ([]string, bool, error) {
+	var raw []byte
+	err := s.DB.QueryRowContext(ctx, `SELECT result FROM operation_jobs WHERE server_id=$1 AND type='service.list'
+		AND status='succeeded' AND result IS NOT NULL AND created_at > now() - interval '1 day' ORDER BY created_at DESC LIMIT 1`, serverID).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	var res struct {
+		Services []struct {
+			Unit   string `json:"unit"`
+			Active string `json:"active"`
+		} `json:"services"`
+	}
+	if json.Unmarshal(raw, &res) != nil {
+		return nil, false, nil
+	}
+	out := []string{}
+	for _, sv := range res.Services {
+		if sv.Active == "failed" {
+			out = append(out, sv.Unit)
+		}
+	}
+	return out, true, nil
 }

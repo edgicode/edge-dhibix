@@ -155,6 +155,7 @@ func (a *API) evaluateAlerts(ctx context.Context, ev *alertEvaluator, now time.T
 				resolve(s.ID, "agent_offline")
 			}
 		}
+		a.evaluateExtendedAlerts(ctx, ev, s, byMetric, now, raise, resolve)
 		if len(byMetric["cpu"])+len(byMetric["memory"])+len(byMetric["disk"]) == 0 {
 			continue
 		}
@@ -234,6 +235,7 @@ func (a *API) evaluateAlerts(ctx context.Context, ev *alertEvaluator, now time.T
 		events = append(events, alertEvent{Alert: al})
 	}
 	a.routeAlertEvents(ctx, events, srvRules, now)
+	a.escalateAlerts(ctx)
 	return nil
 }
 

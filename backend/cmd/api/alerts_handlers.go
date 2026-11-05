@@ -36,7 +36,7 @@ func (a *API) alertRoutes(r chi.Router) {
 }
 
 var (
-	alertMetrics    = map[string]bool{"cpu": true, "memory": true, "disk": true, "agent_offline": true, "backup_failure": true, "restore_failure": true, "maintenance_failure": true}
+	alertMetrics    = map[string]bool{"cpu": true, "memory": true, "disk": true, "agent_offline": true, "backup_failure": true, "restore_failure": true, "maintenance_failure": true, "disk_health": true, "network": true, "service_failure": true, "certificate_expiry": true}
 	alertOperators  = map[string]bool{"gt": true, "lt": true, "eq": true}
 	alertSeverities = map[string]bool{"critical": true, "warning": true, "info": true}
 	alertStatuses   = map[string]bool{"active": true, "acknowledged": true, "resolved": true}

@@ -36,9 +36,44 @@ type FleetGroup struct {
 
 // ServerPlacement is a server's group and environment.
 type ServerPlacement struct {
-	ServerID    string  `json:"server_id"`
-	GroupID     *string `json:"group_id,omitempty"`
-	Environment string  `json:"environment"`
+	ServerID    string   `json:"server_id"`
+	GroupID     *string  `json:"group_id,omitempty"`
+	Environment string   `json:"environment"`
+	Role        string   `json:"role"`
+	Tags        []string `json:"tags"`
+}
+
+// ServerRoles a server can have.
+var ServerRoles = []string{"mail", "storage", "database", "application", "api", "web", "worker", "general"}
+
+// ValidRole reports whether role is known.
+func ValidRole(role string) bool {
+	for _, r := range ServerRoles {
+		if r == role {
+			return true
+		}
+	}
+	return false
+}
+
+// SetServerRole sets the role of a server.
+func (s *Store) SetServerRole(ctx context.Context, serverID, role string) error {
+	return rowsChanged(s.DB.ExecContext(ctx, `UPDATE servers SET role=$2 WHERE id=$1`, serverID, role))
+}
+
+// SetServerTags replaces the tags of a server.
+func (s *Store) SetServerTags(ctx context.Context, serverID string, tags []string) error {
+	b, _ := json.Marshal(tags)
+	return rowsChanged(s.DB.ExecContext(ctx, `UPDATE servers SET tags=$2 WHERE id=$1`, serverID, b))
+}
+
+// AddServerTag adds one tag (no duplicates); RemoveServerTag drops one.
+func (s *Store) AddServerTag(ctx context.Context, serverID, tag string) error {
+	return rowsChanged(s.DB.ExecContext(ctx, `UPDATE servers SET tags = CASE WHEN tags ? $2 THEN tags ELSE tags || to_jsonb($2::text) END WHERE id=$1`, serverID, tag))
+}
+
+func (s *Store) RemoveServerTag(ctx context.Context, serverID, tag string) error {
+	return rowsChanged(s.DB.ExecContext(ctx, `UPDATE servers SET tags = tags - $2::text WHERE id=$1`, serverID, tag))
 }
 
 // GetGlobalSetting returns the JSON value for key.
@@ -127,7 +162,7 @@ func (s *Store) AssignServerGroup(ctx context.Context, serverID string, groupID 
 
 // ListServerPlacements returns every server's group and environment.
 func (s *Store) ListServerPlacements(ctx context.Context) ([]ServerPlacement, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT id, group_id, environment FROM servers`)
+	rows, err := s.DB.QueryContext(ctx, `SELECT id, group_id, environment, role, tags FROM servers`)
 	if err != nil {
 		return nil, err
 	}
@@ -136,9 +171,12 @@ func (s *Store) ListServerPlacements(ctx context.Context) ([]ServerPlacement, er
 	for rows.Next() {
 		var p ServerPlacement
 		var gid sql.NullString
-		if err := rows.Scan(&p.ServerID, &gid, &p.Environment); err != nil {
+		var tags []byte
+		if err := rows.Scan(&p.ServerID, &gid, &p.Environment, &p.Role, &tags); err != nil {
 			return nil, err
 		}
+		p.Tags = []string{}
+		_ = json.Unmarshal(tags, &p.Tags)
 		if gid.Valid {
 			p.GroupID = &gid.String
 		}
