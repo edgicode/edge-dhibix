@@ -243,6 +243,8 @@ func (a *API) routes() http.Handler {
 		r.With(timeout).Post("/agents/operations/{opId}/report", a.agentReport)
 		// Phase 7: backup credentials, released only during a running backup operation.
 		r.With(timeout).Post("/agents/backups/credentials", a.agentBackupCredentials)
+		// Agent self-update: release binaries proxied from GitHub to authenticated agents.
+		r.With(middleware.Timeout(10*time.Minute)).Get("/agents/releases/{tag}/{asset}", a.agentDownloadRelease)
 
 		// Public authentication routes
 		r.With(timeout).Post("/auth/login", a.login)
@@ -284,6 +286,7 @@ func (a *API) routes() http.Handler {
 			r.Get("/servers/{id}/metrics/history", a.historyMetrics)
 			r.Get("/servers/{id}/status", a.serverStatus)
 			a.operationRoutes(r)
+			a.agentUpdateRoutes(r)
 			a.settingsRoutes(r)
 			a.terminalRoutes(r)
 			a.maintenanceRoutes(r)
