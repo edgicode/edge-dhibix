@@ -197,6 +197,14 @@ func main() {
 		go api.restoreEngine(context.Background())
 	}
 
+	// Phase 9 alert engine: evaluates alert rules against latest telemetry,
+	// raises and auto-resolves alerts, and dispatches notifications. Same
+	// advisory-lock-safe pattern as the other engines; disable with
+	// RUN_ALERT_ENGINE=false when the dedicated worker runs it instead.
+	if !strings.EqualFold(os.Getenv("RUN_ALERT_ENGINE"), "false") {
+		go api.startAlertEvaluator(context.Background())
+	}
+
 	// Cross-replica live updates via PostgreSQL LISTEN/NOTIFY. Disable with
 	// SSE_CROSS_REPLICA=false for single-instance deployments.
 	if !strings.EqualFold(os.Getenv("SSE_CROSS_REPLICA"), "false") {
@@ -283,6 +291,10 @@ func (a *API) routes() http.Handler {
 			a.restoreRoutes(r)
 			a.snapshotRoutes(r)
 			a.disasterRecoveryRoutes(r)
+			// Phase 9: global settings, alerts and observability.
+			a.globalSettingsRoutes(r)
+			a.alertRoutes(r)
+			a.observabilityRoutes(r)
 		})
 	})
 	return r
