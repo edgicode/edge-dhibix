@@ -782,3 +782,11 @@ export const fleet = {
   assign: (serverId:string, groupId:string|null, environment:ServerEnvironment|string) =>
     api(`/servers/${encodeURIComponent(serverId)}/group`, { method:"PUT", body: JSON.stringify({ group_id: groupId, environment }) }),
 };
+
+// ---------------------------------------------------------------- Agent self-update
+export type AgentRelease = { tag:string; version:string; name:string; notes:string; prerelease:boolean; published_at:string; url:string; checksums:Record<string,string> };
+export type AgentReleasesResponse = { current_version:string; arch:string; repo:string; releases:AgentRelease[]; latest?:AgentRelease; update_available:boolean; error?:string };
+export const getAgentReleases = (serverId:string, refresh = false) =>
+  api<AgentReleasesResponse>(`/servers/${encodeURIComponent(serverId)}/agent/releases${refresh ? "?refresh=1" : ""}`);
+export const requestAgentUpdate = (serverId:string, version:string) =>
+  api<Operation>(`/servers/${encodeURIComponent(serverId)}/agent/update`, { method:"POST", body:JSON.stringify({ version, confirm:true }) });

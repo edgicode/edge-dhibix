@@ -2,19 +2,20 @@
 
 import React from "react";
 import Link from "next/link";
-import { Server, Key, LayoutGrid } from "lucide-react";
+import { Server, Key, LayoutGrid, Download } from "lucide-react";
 
 export function SettingsNav({
   serverId,
   activeTab,
 }: {
   serverId: string;
-  activeTab: "overview" | "server" | "agent";
+  activeTab: "overview" | "server" | "agent" | "updates";
 }) {
   const tabs = [
     { key: "overview", label: "All settings", href: `/servers/${encodeURIComponent(serverId)}/settings`, icon: LayoutGrid },
     { key: "server", label: "Server", href: `/servers/${encodeURIComponent(serverId)}/settings/server`, icon: Server },
     { key: "agent", label: "Agent", href: `/servers/${encodeURIComponent(serverId)}/settings/agent`, icon: Key },
+    { key: "updates", label: "Agent updates", href: `/servers/${encodeURIComponent(serverId)}/settings/agent/updates`, icon: Download },
   ];
 
   return (

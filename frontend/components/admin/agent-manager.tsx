@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useState } from "react";
-import { Key, Cpu } from "lucide-react";
+import Link from "next/link";
+import { Key, Cpu, Download } from "lucide-react";
 import { AgentTokenButton } from "../agent-token-button";
 import { ConfirmDialog, ConfirmSpec, ErrorBanner, NoticeBanner, useAgentData } from "./admin-ui";
 import { api, Server, disconnectAgent, restartAgent } from "../../lib/api";
@@ -29,6 +30,22 @@ export function AgentManager({ serverId }: { serverId: string }) {
             </h2>
           </div>
           <AgentTokenButton serverId={serverId} serverName={serverName} />
+        </div>
+      </div>
+
+      {/* Agent Version & Updates */}
+      <div className="card" style={{ marginBottom: 14 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 16, flexWrap: "wrap" }}>
+          <div>
+            <h2 style={{ fontSize: 16, margin: 0, display: "flex", alignItems: "center", gap: 8 }}>
+              <Download size={16} color="#6ea8fe" />
+              Agent Version
+            </h2>
+            <div className="muted mono" style={{ fontSize: 13, marginTop: 4 }}>{server.data?.agent_version || "unknown"}</div>
+          </div>
+          <Link href={`/servers/${encodeURIComponent(serverId)}/settings/agent/updates`} className="btn secondary">
+            Releases &amp; updates
+          </Link>
         </div>
       </div>
 
