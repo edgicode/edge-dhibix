@@ -135,7 +135,7 @@ func (a *API) triggerRestore(w http.ResponseWriter, r *http.Request) {
 }
 
 func validParams(typ string, raw json.RawMessage) bool {
-	_, err := operations.Validate(typ, raw, 0)
+	_, _, err := operations.Validate(typ, raw, 0)
 	return err == nil
 }
 
