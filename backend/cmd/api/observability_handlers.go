@@ -28,6 +28,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/edgicode/server-admin/backend/internal/mailer"
 	"github.com/edgicode/server-admin/backend/internal/store"
 )
 
@@ -77,8 +78,11 @@ func validateChannelConfig(typ string, cfg json.RawMessage) string {
 			return "bot_token and chat_id are required"
 		}
 	case "email":
-		if !strings.Contains(cfgString(cfg, "to"), "@") || cfgString(cfg, "smtp_host") == "" {
-			return "to and smtp_host are required"
+		if len(mailer.ParseRecipients(cfgString(cfg, "to"))) == 0 {
+			return "to must contain at least one email address"
+		}
+		if cfgString(cfg, "smtp_host") == "" && !mailer.FromEnv().Configured() {
+			return "smtp_host is required (or set SMTP_HOST/SMTP_USERNAME on the server)"
 		}
 	}
 	return ""
@@ -231,7 +235,7 @@ func sendNotification(ctx context.Context, c store.NotificationChannel, title, m
 		target = "https://api.telegram.org/bot" + cfgString(c.Config, "bot_token") + "/sendMessage"
 		payload = map[string]string{"chat_id": cfgString(c.Config, "chat_id"), "text": text}
 	case "email":
-		return 0, errors.New("email delivery is not supported by the API process yet; use a webhook relay")
+		return 0, sendEmail(ctx, c, title, text)
 	default:
 		return 0, errors.New("unsupported channel type")
 	}
@@ -253,6 +257,26 @@ func sendNotification(ctx context.Context, c store.NotificationChannel, title, m
 		return resp.StatusCode, fmt.Errorf("provider responded with HTTP %d", resp.StatusCode)
 	}
 	return resp.StatusCode, nil
+}
+
+// sendEmail delivers an email notification. Server-wide SMTP_* settings are
+// the default; a channel's own smtp_* fields override them when smtp_host is set.
+func sendEmail(ctx context.Context, c store.NotificationChannel, title, text string) error {
+	override := mailer.Config{
+		Host:     cfgString(c.Config, "smtp_host"),
+		Username: cfgString(c.Config, "smtp_user"),
+		Password: cfgString(c.Config, "smtp_password"),
+		From:     cfgString(c.Config, "from"),
+	}
+	if p := cfgString(c.Config, "smtp_port"); p != "" {
+		fmt.Sscanf(p, "%d", &override.Port)
+	}
+	override.Secure = override.Port == 465
+	if v := strings.ToLower(cfgString(c.Config, "smtp_secure")); v != "" {
+		override.Secure = v == "true" || v == "1" || v == "yes"
+	}
+	cfg := mailer.FromEnv().Merge(override)
+	return mailer.Send(ctx, cfg, mailer.ParseRecipients(cfgString(c.Config, "to")), "[Server Admin] "+title, text)
 }
 
 func redactIntegration(o store.ObservabilityIntegration) store.ObservabilityIntegration {
