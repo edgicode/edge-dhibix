@@ -182,7 +182,7 @@ export default function Dashboard() {
                       <td data-label="Status">
                         <span
                           style={{
-                            color: s.status === "online" ? "#78e0b0" : s.status === "stale" ? "#f4c27b" : s.status === "offline" || s.status === "disconnected" ? "#f59aa3" : "#a9b4c2",
+                            color: s.status === "online" ? "#78e0b0" : s.status === "stale" ? "#f4c27b" : s.status === "offline" || s.status === "disconnected" ? "#f59aa3" : "#c0c0c0",
                             fontWeight: 500,
                             fontSize: 13,
                           }}

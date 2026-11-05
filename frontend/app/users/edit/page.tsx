@@ -116,7 +116,7 @@ function EditUserContent() {
             <span
               className="pill"
               style={{
-                background: "#122a3c",
+                background: "#1c1c1c",
                 color: "#79c0ff",
                 border: "1px solid #214a6e",
                 fontSize: 12,
@@ -142,7 +142,7 @@ function EditUserContent() {
             className="card"
             style={{
               marginTop: 16,
-              background: "#0d1b2a",
+              background: "#131313",
               borderColor: "#1f6feb",
               display: "flex",
               alignItems: "center",
@@ -151,7 +151,7 @@ function EditUserContent() {
             }}
           >
             <Shield size={18} color="#58a6ff" />
-            <span style={{ fontSize: 13, color: "#c9d1d9" }}>
+            <span style={{ fontSize: 13, color: "#dedede" }}>
               <strong>Protected System Account:</strong> User <code className="mono">{userId}</code> is protected by system rules: it can never be deleted and can only be edited by this user.
             </span>
           </div>

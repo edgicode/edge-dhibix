@@ -94,7 +94,7 @@ export default function TotpSetupPage() {
         width: 220,
         margin: 2,
         color: {
-          dark: "#0b1220",
+          dark: "#000000",
           light: "#ffffff",
         },
       });
@@ -351,14 +351,14 @@ export default function TotpSetupPage() {
                     display: "grid",
                     gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))",
                     gap: 10,
-                    background: "#08101a",
+                    background: "#0c0c0c",
                     padding: 16,
                     borderRadius: 8,
                     border: "1px solid var(--line)",
                   }}
                 >
                   {recoveryCodes.map((code, idx) => (
-                    <div key={idx} className="mono" style={{ fontSize: 13, color: "#fff", letterSpacing: "0.08em" }}>
+                    <div key={idx} className="mono" style={{ fontSize: 13, color: "#ffffff", letterSpacing: "0.08em" }}>
                       {code}
                     </div>
                   ))}
@@ -378,7 +378,7 @@ export default function TotpSetupPage() {
                     height: 24,
                     borderRadius: "50%",
                     background: "var(--accent)",
-                    color: "#0b1220",
+                    color: "#000000",
                     fontWeight: 700,
                     fontSize: 12,
                     display: "flex",
@@ -409,7 +409,7 @@ export default function TotpSetupPage() {
                     style={{ display: "block", width: 200, height: 200 }}
                   />
                 ) : (
-                  <div style={{ width: 200, height: 200, display: "flex", alignItems: "center", justifyContent: "center", color: "#666" }}>
+                  <div style={{ width: 200, height: 200, display: "flex", alignItems: "center", justifyContent: "center", color: "#575757" }}>
                     Generating QR code...
                   </div>
                 )}
@@ -425,13 +425,13 @@ export default function TotpSetupPage() {
                     display: "flex",
                     alignItems: "center",
                     gap: 8,
-                    background: "#0b1422",
+                    background: "#0f0f0f",
                     padding: "8px 12px",
                     borderRadius: 8,
                     border: "1px solid var(--line)",
                   }}
                 >
-                  <span className="mono" style={{ fontSize: 13, color: "#fff", flex: 1, letterSpacing: "0.1em" }}>
+                  <span className="mono" style={{ fontSize: 13, color: "#ffffff", flex: 1, letterSpacing: "0.1em" }}>
                     {formatSecret(secret)}
                   </span>
                   <button
@@ -458,7 +458,7 @@ export default function TotpSetupPage() {
                     height: 24,
                     borderRadius: "50%",
                     background: "var(--accent)",
-                    color: "#0b1220",
+                    color: "#000000",
                     fontWeight: 700,
                     fontSize: 12,
                     display: "flex",

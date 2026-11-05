@@ -128,7 +128,7 @@ export default function ObservabilityPage() {
           <CopyTargetsButton json={JSON.stringify(targets, null, 2)} />
         </div>
         <p className="muted" style={{ fontSize: 13 }}>Point Prometheus at <span className="mono">/api/v1/observability/prometheus/targets</span> (HTTP SD) to scrape every agent&apos;s metrics port.</p>
-        <pre className="mono wrap-anywhere" style={{ fontSize: 12, background: "#0b1420", padding: 12, borderRadius: 8, overflow: "auto", maxHeight: 320 }}>{JSON.stringify(targets, null, 2)}</pre>
+        <pre className="mono wrap-anywhere" style={{ fontSize: 12, background: "#0f0f0f", padding: 12, borderRadius: 8, overflow: "auto", maxHeight: 320 }}>{JSON.stringify(targets, null, 2)}</pre>
       </section>
 
       {edit && <IntegrationEditor state={edit} onClose={() => setEdit(null)} onSaved={(msg) => { setEdit(null); setNotice(msg); reload(); }} />}

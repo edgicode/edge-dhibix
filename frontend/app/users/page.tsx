@@ -169,7 +169,7 @@ export default function UsersPage() {
                             <span
                               className="pill"
                               style={{
-                                background: "#122a3c",
+                                background: "#1c1c1c",
                                 color: "#79c0ff",
                                 border: "1px solid #214a6e",
                                 fontSize: 10,
@@ -207,15 +207,15 @@ export default function UsersPage() {
                                 : u.role === "operator"
                                 ? "#142c22"
                                 : u.role === "viewer"
-                                ? "#1b2028"
-                                : "#122a3c",
+                                ? "#171717"
+                                : "#1c1c1c",
                             color:
                               u.role === "super_admin"
                                 ? "#d0b0ff"
                                 : u.role === "operator"
                                 ? "#56d364"
                                 : u.role === "viewer"
-                                ? "#8b949e"
+                                ? "#9d9d9d"
                                 : "#79c0ff",
                             border: `1px solid ${
                               u.role === "super_admin"
@@ -223,7 +223,7 @@ export default function UsersPage() {
                                 : u.role === "operator"
                                 ? "#238636"
                                 : u.role === "viewer"
-                                ? "#30363d"
+                                ? "#262626"
                                 : "#214a6e"
                             }`,
                           }}

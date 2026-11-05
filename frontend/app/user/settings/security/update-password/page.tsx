@@ -289,7 +289,7 @@ export default function UpdatePasswordPage() {
                     style={{
                       marginTop: 10,
                       padding: "10px 12px",
-                      background: "var(--surface-sunken, #0f141c)",
+                      background: "var(--surface-sunken, #0f0f0f)",
                       borderRadius: 6,
                       border: "1px solid var(--line)",
                       fontSize: 12,

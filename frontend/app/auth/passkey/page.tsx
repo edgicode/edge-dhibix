@@ -138,7 +138,7 @@ function PasskeyAuthForm() {
 
         <div
           style={{
-            background: "var(--surface-sunken, #0f141c)",
+            background: "var(--surface-sunken, #0f0f0f)",
             border: "1px solid var(--line)",
             borderRadius: 8,
             padding: "18px 20px",
@@ -161,7 +161,7 @@ function PasskeyAuthForm() {
           >
             <Fingerprint size={28} />
           </div>
-          <div style={{ fontSize: 16, fontWeight: 600, color: "#fff" }}>
+          <div style={{ fontSize: 16, fontWeight: 600, color: "#ffffff" }}>
             Use Your Passkey
           </div>
           <p className="muted" style={{ fontSize: 13, margin: "6px 0 0" }}>

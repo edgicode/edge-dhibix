@@ -61,11 +61,11 @@ export default function UserProfilePage() {
 
             <div style={{ flex: 1, minWidth: 200 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                <h2 style={{ margin: 0, fontSize: 20, color: "#fff" }}>{fullName}</h2>
+                <h2 style={{ margin: 0, fontSize: 20, color: "#ffffff" }}>{fullName}</h2>
                 <span
                   className="pill"
                   style={{
-                    background: user?.role === "super_admin" ? "#241838" : "#122a3c",
+                    background: user?.role === "super_admin" ? "#241838" : "#1c1c1c",
                     color: user?.role === "super_admin" ? "#d0b0ff" : "#79c0ff",
                     border: `1px solid ${user?.role === "super_admin" ? "#4f3478" : "#214a6e"}`,
                     fontSize: 11,

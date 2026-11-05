@@ -24,17 +24,17 @@ export default async function Page({ params }: { params: Promise<{ serverId: str
             justifyContent: "space-between",
             textDecoration: "none",
             color: "inherit",
-            border: "1px solid #263449",
+            border: "1px solid #262626",
             borderRadius: 8,
             padding: "20px 22px",
-            background: "#0c1524",
+            background: "#101010",
             transition: "all 0.15s ease",
           }}
         >
           <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
             <div
               style={{
-                background: "#16263d",
+                background: "#1c1c1c",
                 border: "1px solid #28446b",
                 width: 42,
                 height: 42,
@@ -61,17 +61,17 @@ export default async function Page({ params }: { params: Promise<{ serverId: str
             justifyContent: "space-between",
             textDecoration: "none",
             color: "inherit",
-            border: "1px solid #263449",
+            border: "1px solid #262626",
             borderRadius: 8,
             padding: "20px 22px",
-            background: "#0c1524",
+            background: "#101010",
             transition: "all 0.15s ease",
           }}
         >
           <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
             <div
               style={{
-                background: "#16263d",
+                background: "#1c1c1c",
                 border: "1px solid #28446b",
                 width: 42,
                 height: 42,
@@ -91,10 +91,10 @@ export default async function Page({ params }: { params: Promise<{ serverId: str
         <Link
           href={`/servers/${encodeURIComponent(serverId)}/settings/notifications`}
           className="card touch"
-          style={{ display: "flex", alignItems: "center", textDecoration: "none", color: "inherit", border: "1px solid #263449", borderRadius: 8, padding: "20px 22px", background: "#0c1524", transition: "all 0.15s ease" }}
+          style={{ display: "flex", alignItems: "center", textDecoration: "none", color: "inherit", border: "1px solid #262626", borderRadius: 8, padding: "20px 22px", background: "#101010", transition: "all 0.15s ease" }}
         >
           <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-            <div style={{ background: "#16263d", border: "1px solid #28446b", width: 42, height: 42, borderRadius: 8, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+            <div style={{ background: "#1c1c1c", border: "1px solid #28446b", width: 42, height: 42, borderRadius: 8, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
               <Bell size={22} color="#f59e0b" />
             </div>
             <div>
@@ -107,10 +107,10 @@ export default async function Page({ params }: { params: Promise<{ serverId: str
         <Link
           href={`/servers/${encodeURIComponent(serverId)}/settings/alerts`}
           className="card touch"
-          style={{ display: "flex", alignItems: "center", textDecoration: "none", color: "inherit", border: "1px solid #263449", borderRadius: 8, padding: "20px 22px", background: "#0c1524", transition: "all 0.15s ease" }}
+          style={{ display: "flex", alignItems: "center", textDecoration: "none", color: "inherit", border: "1px solid #262626", borderRadius: 8, padding: "20px 22px", background: "#101010", transition: "all 0.15s ease" }}
         >
           <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-            <div style={{ background: "#16263d", border: "1px solid #28446b", width: 42, height: 42, borderRadius: 8, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+            <div style={{ background: "#1c1c1c", border: "1px solid #28446b", width: 42, height: 42, borderRadius: 8, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
               <AlertTriangle size={22} color="#ef4444" />
             </div>
             <div>

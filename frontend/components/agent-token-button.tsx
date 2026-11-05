@@ -95,7 +95,7 @@ export function AgentTokenButton({ serverId, serverName }: { serverId: string; s
             left: 0,
             right: 0,
             bottom: 0,
-            backgroundColor: "rgba(3, 8, 16, 0.78)",
+            backgroundColor: "rgba(0,0,0, 0.78)",
             backdropFilter: "blur(4px)",
             display: "flex",
             alignItems: "center",
@@ -113,7 +113,7 @@ export function AgentTokenButton({ serverId, serverName }: { serverId: string; s
               maxWidth: 600,
               width: "100%",
               boxShadow: "0 20px 45px rgba(0, 0, 0, 0.6)",
-              border: "1px solid #334862",
+              border: "1px solid #3f3f3f",
               padding: 24,
             }}
           >
@@ -124,7 +124,7 @@ export function AgentTokenButton({ serverId, serverName }: { serverId: string; s
                   Agent enrollment token
                 </h2>
                 <p className="muted" style={{ margin: 0, fontSize: 12 }}>
-                  Server: <strong style={{ color: "#fff" }}>{serverName}</strong> ({serverId})
+                  Server: <strong style={{ color: "#ffffff" }}>{serverName}</strong> ({serverId})
                 </p>
               </div>
               <button
@@ -173,7 +173,7 @@ export function AgentTokenButton({ serverId, serverName }: { serverId: string; s
                 </div>
 
                 <div style={{ marginBottom: 14 }}>
-                  <label style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: ".08em", color: "#91a0b5", display: "block", marginBottom: 6 }}>
+                  <label style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: ".08em", color: "#a3a3a3", display: "block", marginBottom: 6 }}>
                     Agent Token (AGENT_TOKEN)
                   </label>
                   <div style={{ display: "flex", gap: 8 }}>
@@ -184,8 +184,8 @@ export function AgentTokenButton({ serverId, serverName }: { serverId: string; s
                       style={{
                         fontFamily: "monospace",
                         fontSize: 12,
-                        background: "#080e18",
-                        border: "1px solid #263449",
+                        background: "#0b0b0b",
+                        border: "1px solid #262626",
                         color: "#6ea8fe",
                       }}
                     />
@@ -203,7 +203,7 @@ export function AgentTokenButton({ serverId, serverName }: { serverId: string; s
 
                 <div style={{ marginBottom: 18 }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-                    <label style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: ".08em", color: "#91a0b5" }}>
+                    <label style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: ".08em", color: "#a3a3a3" }}>
                       Hetzner agent.env configuration
                     </label>
                     <button
@@ -227,8 +227,8 @@ export function AgentTokenButton({ serverId, serverName }: { serverId: string; s
                   </div>
                   <pre
                     style={{
-                      background: "#080e18",
-                      border: "1px solid #263449",
+                      background: "#0b0b0b",
+                      border: "1px solid #262626",
                       borderRadius: 8,
                       padding: "10px 12px",
                       margin: 0,

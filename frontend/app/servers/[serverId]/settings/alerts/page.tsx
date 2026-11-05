@@ -62,7 +62,7 @@ export default function AlertThresholdsPage({ params }: { params: Promise<{ serv
 
       <div className="card" style={{ marginBottom: 16, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", borderColor: silenced ? "#f59e0b" : undefined }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <BellOff size={18} color={silenced ? "#f59e0b" : "#a9b4c2"} />
+          <BellOff size={18} color={silenced ? "#f59e0b" : "#c0c0c0"} />
           <div>
             <div style={{ fontWeight: 600 }}>{silenced ? `Alerts silenced — ${fmt(remaining)} remaining` : "Alerts are active"}</div>
             <div className="muted" style={{ fontSize: 12 }}>Mute alerts during maintenance.</div>
@@ -82,8 +82,8 @@ export default function AlertThresholdsPage({ params }: { params: Promise<{ serv
           <div style={{ fontWeight: 600 }}>{custom ? "Custom Thresholds for this Server" : "Inherit Global Alert Rules"}</div>
         </div>
         <button type="button" role="switch" aria-checked={custom} aria-label="Use custom thresholds" onClick={() => setRules({ ...rules, inherit_global: custom })}
-          style={{ width: 42, height: 24, borderRadius: 99, border: "1px solid #263449", background: custom ? "#2864bd" : "#1b2a40", position: "relative", cursor: "pointer" }}>
-          <span style={{ position: "absolute", top: 2, left: custom ? 20 : 2, width: 18, height: 18, borderRadius: 99, background: "#fff", transition: "left .15s" }} />
+          style={{ width: 42, height: 24, borderRadius: 99, border: "1px solid #262626", background: custom ? "#2864bd" : "#1f1f1f", position: "relative", cursor: "pointer" }}>
+          <span style={{ position: "absolute", top: 2, left: custom ? 20 : 2, width: 18, height: 18, borderRadius: 99, background: "#ffffff", transition: "left .15s" }} />
         </button>
       </div>
 

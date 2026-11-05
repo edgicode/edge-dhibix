@@ -30,8 +30,8 @@ type PingState = { state: "idle" | "sending" | "ok" | "bad"; msg?: string };
 function Toggle({ on, onChange, disabled, label }: { on: boolean; onChange: (v: boolean) => void; disabled?: boolean; label: string }) {
   return (
     <button type="button" role="switch" aria-checked={on} aria-label={label} disabled={disabled} onClick={() => onChange(!on)}
-      style={{ width: 42, height: 24, borderRadius: 99, border: "1px solid #263449", background: on ? "#2864bd" : "#1b2a40", position: "relative", cursor: disabled ? "not-allowed" : "pointer", opacity: disabled ? 0.5 : 1, flexShrink: 0 }}>
-      <span style={{ position: "absolute", top: 2, left: on ? 20 : 2, width: 18, height: 18, borderRadius: 99, background: "#fff", transition: "left .15s" }} />
+      style={{ width: 42, height: 24, borderRadius: 99, border: "1px solid #262626", background: on ? "#2864bd" : "#1f1f1f", position: "relative", cursor: disabled ? "not-allowed" : "pointer", opacity: disabled ? 0.5 : 1, flexShrink: 0 }}>
+      <span style={{ position: "absolute", top: 2, left: on ? 20 : 2, width: 18, height: 18, borderRadius: 99, background: "#ffffff", transition: "left .15s" }} />
     </button>
   );
 }

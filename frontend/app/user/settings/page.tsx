@@ -70,7 +70,7 @@ export default function UserSettingsPage() {
                 <div style={{ minWidth: 220, flex: 1 }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                     <KeyRound size={16} style={{ color: "var(--accent)" }} />
-                    <div style={{ fontWeight: 600, fontSize: 14, color: "#fff" }}>Account Password</div>
+                    <div style={{ fontWeight: 600, fontSize: 14, color: "#ffffff" }}>Account Password</div>
                   </div>
                 </div>
                 <Link
@@ -97,7 +97,7 @@ export default function UserSettingsPage() {
                 <div style={{ minWidth: 220, flex: 1 }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                     <Fingerprint size={16} style={{ color: "var(--accent)" }} />
-                    <div style={{ fontWeight: 600, fontSize: 14, color: "#fff" }}>Passkey</div>
+                    <div style={{ fontWeight: 600, fontSize: 14, color: "#ffffff" }}>Passkey</div>
                     {passkeyCount > 0 ? (
                       <span
                         className="pill"
@@ -116,7 +116,7 @@ export default function UserSettingsPage() {
                       <span
                         className="pill"
                         style={{
-                          background: "#1c2534",
+                          background: "#1b1b1b",
                           color: "var(--muted)",
                           border: "1px solid var(--line)",
                           fontSize: 10,
@@ -152,7 +152,7 @@ export default function UserSettingsPage() {
                 <div style={{ minWidth: 220, flex: 1 }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                     <Smartphone size={16} style={{ color: "var(--accent)" }} />
-                    <div style={{ fontWeight: 600, fontSize: 14, color: "#fff" }}>Authenticator app</div>
+                    <div style={{ fontWeight: 600, fontSize: 14, color: "#ffffff" }}>Authenticator app</div>
                     {totpEnabled ? (
                       <span
                         className="pill"
@@ -171,7 +171,7 @@ export default function UserSettingsPage() {
                       <span
                         className="pill"
                         style={{
-                          background: "#1c2534",
+                          background: "#1b1b1b",
                           color: "var(--muted)",
                           border: "1px solid var(--line)",
                           fontSize: 10,

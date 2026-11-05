@@ -196,7 +196,7 @@ export default function PasskeySetupPage() {
                     alignItems: "center",
                     justifyContent: "space-between",
                     padding: "14px 16px",
-                    background: "#0b1422",
+                    background: "#0f0f0f",
                     border: "1px solid var(--line)",
                     borderRadius: 10,
                     gap: 12,
@@ -209,7 +209,7 @@ export default function PasskeySetupPage() {
                         width: 36,
                         height: 36,
                         borderRadius: "50%",
-                        background: "#162842",
+                        background: "#1e1e1e",
                         display: "flex",
                         alignItems: "center",
                         justifyContent: "center",
@@ -219,7 +219,7 @@ export default function PasskeySetupPage() {
                       <Fingerprint size={18} />
                     </div>
                     <div>
-                      <div style={{ fontWeight: 600, fontSize: 14, color: "#fff" }}>{pk.name}</div>
+                      <div style={{ fontWeight: 600, fontSize: 14, color: "#ffffff" }}>{pk.name}</div>
                       <div className="muted" style={{ fontSize: 11, marginTop: 2 }}>
                         Added {new Date(pk.createdAt).toLocaleDateString()}
                       </div>
