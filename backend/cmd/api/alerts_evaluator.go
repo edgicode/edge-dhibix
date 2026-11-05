@@ -131,14 +131,23 @@ func (a *API) evaluateAlerts(ctx context.Context, ev *alertEvaluator, now time.T
 			continue
 		}
 		// Agent offline: heartbeat age in seconds.
-		if rs := byMetric["agent_offline"]; len(rs) > 0 && s.LastSeen != nil {
-			age := now.Sub(*s.LastSeen).Seconds()
+		// Servers whose agent never connected age from registration time,
+		// so a dead-on-arrival enrollment still raises an alert.
+		if rs := byMetric["agent_offline"]; len(rs) > 0 && !s.CreatedAt.IsZero() {
+			ref, never := s.CreatedAt, s.LastSeen == nil
+			if !never {
+				ref = *s.LastSeen
+			}
+			age := now.Sub(ref).Seconds()
 			breached := false
 			for _, rule := range rs {
 				if compare(rule.Operator, age, rule.Threshold) {
 					breached = true
-					raise(s, rule, age, "Agent offline on "+s.Name,
-						fmt.Sprintf("No heartbeat from %s for %.0fs (threshold %.0fs)", s.Name, age, rule.Threshold))
+					msg := fmt.Sprintf("No heartbeat from %s for %.0fs (threshold %.0fs)", s.Name, age, rule.Threshold)
+					if never {
+						msg = fmt.Sprintf("The agent on %s has never connected (registered %.0fs ago)", s.Name, age)
+					}
+					raise(s, rule, age, "Agent offline on "+s.Name, msg)
 					break
 				}
 			}
@@ -191,7 +200,7 @@ func (a *API) evaluateAlerts(ctx context.Context, ev *alertEvaluator, now time.T
 	}
 	since := ev.lastFailure
 	ev.lastFailure = now
-	for kind, metric := range map[string]string{"backup": "backup_failure", "restore": "restore_failure"} {
+	for kind, metric := range map[string]string{"backup": "backup_failure", "restore": "restore_failure", "maintenance": "maintenance_failure"} {
 		rs := byMetric[metric]
 		if len(rs) == 0 {
 			continue
@@ -204,8 +213,11 @@ func (a *API) evaluateAlerts(ctx context.Context, ev *alertEvaluator, now time.T
 		for _, f := range fails {
 			sid, rid := f.ServerID, rs[0].ID
 			title := "Backup failed on " + names[f.ServerID]
-			if kind == "restore" {
+			switch kind {
+			case "restore":
 				title = "Restore test failed on " + names[f.ServerID]
+			case "maintenance":
+				title = "Maintenance failed on " + names[f.ServerID]
 			}
 			msg := f.Error
 			if msg == "" {

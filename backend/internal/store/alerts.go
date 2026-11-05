@@ -271,8 +271,15 @@ func (s *Store) RecentFailures(ctx context.Context, kind string, since time.Time
 	if kind == "restore" {
 		table = "restore_tests"
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT id, server_id, error, COALESCE(finished_at, created_at) FROM `+table+`
-		WHERE status='failed' AND COALESCE(finished_at, created_at) >= $1 ORDER BY 4`, since)
+	q := `SELECT id, server_id, error, COALESCE(finished_at, created_at) FROM ` + table + `
+		WHERE status='failed' AND COALESCE(finished_at, created_at) >= $1 ORDER BY 4`
+	if kind == "maintenance" {
+		// One row per targeted server of each failed maintenance run.
+		q = `SELECT r.id::text, sid::text, r.message, COALESCE(r.finished_at, r.started_at)
+		FROM maintenance_runs r CROSS JOIN LATERAL unnest(r.server_ids) AS sid
+		WHERE r.status='failed' AND COALESCE(r.finished_at, r.started_at) >= $1 ORDER BY 4`
+	}
+	rows, err := s.DB.QueryContext(ctx, q, since)
 	if err != nil {
 		return nil, err
 	}

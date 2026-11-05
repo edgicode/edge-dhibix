@@ -246,6 +246,9 @@ func (a *API) routes() http.Handler {
 		// Agent self-update: release binaries proxied from GitHub to authenticated agents.
 		r.With(middleware.Timeout(10*time.Minute)).Get("/agents/releases/{tag}/{asset}", a.agentDownloadRelease)
 
+		// Prometheus HTTP service discovery (scrape token or admin).
+		r.With(timeout).Get("/observability/prometheus/targets", a.prometheusSD)
+
 		// Public authentication routes
 		r.With(timeout).Post("/auth/login", a.login)
 

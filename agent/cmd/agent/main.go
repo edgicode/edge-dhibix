@@ -20,7 +20,7 @@ import (
 )
 
 // Version is overridable at build time with -ldflags "-X main.Version=...".
-var Version = "0.5.0"
+var Version = "0.5.3"
 
 // SchemaVersion of the structured telemetry payload understood by the API.
 const SchemaVersion = 2

@@ -86,6 +86,7 @@ func (a *API) putGlobalSetting(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "database error")
 		return
 	}
+	a.audit(r, "settings.global.updated", "", map[string]any{"key": key, "value": obj})
 	writeJSON(w, 200, obj)
 }
 
@@ -217,5 +218,6 @@ func (a *API) assignServerGroup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "database error")
 		return
 	}
+	a.audit(r, "server.placement.updated", id, map[string]any{"group_id": in.GroupID, "environment": in.Environment})
 	writeJSON(w, 200, store.ServerPlacement{ServerID: id, GroupID: in.GroupID, Environment: in.Environment})
 }

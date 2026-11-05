@@ -14,7 +14,7 @@ package version
 import "runtime"
 
 // Version is the backend release (semantic versioning).
-var Version = "0.5.0"
+var Version = "0.5.3"
 
 // Commit is the source revision the binary was built from, when known.
 var Commit = ""

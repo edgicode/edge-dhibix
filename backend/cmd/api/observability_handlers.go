@@ -17,6 +17,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -34,9 +35,9 @@ import (
 
 var (
 	channelTypes = map[string]bool{"slack": true, "discord": true, "telegram": true, "email": true, "webhook": true}
-	obsTypes     = map[string]bool{"prometheus": true, "grafana": true, "loki": true, "alertmanager": true, "opentelemetry": true}
+	obsTypes     = map[string]bool{"prometheus": true, "grafana": true, "loki": true, "alertmanager": true, "opentelemetry": true, "alloy": true, "node_exporter": true, "cadvisor": true}
 	// Health check path appended to an integration's base URL.
-	obsHealthPaths = map[string]string{"prometheus": "/-/healthy", "grafana": "/api/health", "loki": "/ready", "alertmanager": "/-/healthy", "opentelemetry": "/"}
+	obsHealthPaths = map[string]string{"prometheus": "/-/healthy", "grafana": "/api/health", "loki": "/ready", "alertmanager": "/-/healthy", "opentelemetry": "/", "alloy": "/-/ready", "node_exporter": "/metrics", "cadvisor": "/healthz"}
 	outboundClient = &http.Client{Timeout: 10 * time.Second}
 )
 
@@ -51,7 +52,6 @@ func (a *API) observabilityRoutes(r chi.Router) {
 	r.Put("/observability/integrations/{id}", a.saveIntegration)
 	r.Delete("/observability/integrations/{id}", a.deleteIntegration)
 	r.Post("/observability/integrations/{id}/test", a.testIntegration)
-	r.Get("/observability/prometheus/targets", a.prometheusTargets)
 }
 
 func validHTTPURL(raw string) bool {
@@ -418,6 +418,24 @@ type promTargetGroup struct {
 // prometheusTargets serves Prometheus HTTP service discovery: one target
 // group per server, pointing at the agent's metrics port (AGENT_METRICS_PORT,
 // default 9100).
+//
+// Prometheus cannot hold a dashboard session, so this route sits outside the
+// admin group and requires PROMETHEUS_SD_TOKEN (Authorization: Bearer or
+// ?token=). An admin session or ADMIN_API_TOKEN also works.
+func (a *API) prometheusSD(w http.ResponseWriter, r *http.Request) {
+	if want := strings.TrimSpace(os.Getenv("PROMETHEUS_SD_TOKEN")); want != "" {
+		got := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+		if got == "" {
+			got = r.URL.Query().Get("token")
+		}
+		if subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1 {
+			a.prometheusTargets(w, r)
+			return
+		}
+	}
+	a.requireAdmin(http.HandlerFunc(a.prometheusTargets)).ServeHTTP(w, r)
+}
+
 func (a *API) prometheusTargets(w http.ResponseWriter, r *http.Request) {
 	port := strings.TrimSpace(os.Getenv("AGENT_METRICS_PORT"))
 	if port == "" {

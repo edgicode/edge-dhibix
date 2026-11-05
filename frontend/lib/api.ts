@@ -725,11 +725,12 @@ export const CHANNEL_TYPES: { value:NotificationChannelType; label:string; secre
   { value:"email", label:"Email (SMTP)", secretKeys:["smtp_password"] },
   { value:"webhook", label:"Generic webhook", secretKeys:["secret"] },
 ];
-export type IntegrationType = "prometheus" | "grafana" | "loki" | "alertmanager" | "opentelemetry";
+export type IntegrationType = "prometheus" | "grafana" | "loki" | "alertmanager" | "opentelemetry" | "alloy" | "node_exporter" | "cadvisor";
 export type ObservabilityIntegration = { id?:string; name:string; type:IntegrationType|string; url:string; api_token?:string; has_token:boolean; config_json:Record<string, unknown>; enabled:boolean; health_status:"healthy"|"degraded"|"down"|"unknown"|string; last_checked_at?:string; created_at?:string };
 export const INTEGRATION_TYPES: { value:IntegrationType; label:string }[] = [
   { value:"prometheus", label:"Prometheus" }, { value:"grafana", label:"Grafana" }, { value:"loki", label:"Loki" },
   { value:"alertmanager", label:"Alertmanager" }, { value:"opentelemetry", label:"OpenTelemetry" },
+  { value:"alloy", label:"Grafana Alloy" }, { value:"node_exporter", label:"Node Exporter" }, { value:"cadvisor", label:"cAdvisor" },
 ];
 export type FleetGroup = { id:string; name:string; description:string; color:string; server_count:number; created_at:string };
 export type ServerEnvironment = "production" | "staging" | "development" | "testing";

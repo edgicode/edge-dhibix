@@ -18,11 +18,11 @@ Base URL: `https://server-api.edgicode.com/api/v1`
 `GET /api/v1/version` (public, no secrets):
 
 ```json
-{ "version": "0.5.0", "commit": "abc1234", "build_time": "2026-11-03T03:40:00Z", "go_version": "go1.23.4" }
+{ "version": "0.5.3", "commit": "abc1234", "build_time": "2026-11-03T03:40:00Z", "go_version": "go1.23.4" }
 ```
 
 `commit` and `build_time` are omitted when the binary was built without them.
-`GET /healthz` also reports `{"status":"ok","version":"0.5.0"}`.
+`GET /healthz` also reports `{"status":"ok","version":"0.5.3"}`.
 
 ## Register server
 

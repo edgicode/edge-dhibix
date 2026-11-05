@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { Shell } from "../../components/shell";
-import { AlertSummary, ENVIRONMENTS, FleetGroup, Server, alerts, api, fleet, statusInfo } from "../../lib/api";
+import { AlertSummary, AuditEvent, ENVIRONMENTS, FleetGroup, FleetLatest, Server, alerts, api, fetchGlobalAudit, fleet, fleetLatest, formatBitsPerSec, statusInfo } from "../../lib/api";
 import { RefreshCw, Plus, AlertCircle } from "lucide-react";
 
 export default function Dashboard() {
@@ -14,8 +14,16 @@ export default function Dashboard() {
   const [groups, setGroups] = useState<FleetGroup[]>([]);
   const [placements, setPlacements] = useState<Record<string, { group_id?: string; environment: string }>>({});
 
+  const [latest, setLatest] = useState<FleetLatest | null>(null);
+  const [activity, setActivity] = useState<AuditEvent[]>([]);
+  const [fGroup, setFGroup] = useState("");
+  const [fEnv, setFEnv] = useState("");
+  const [fStatus, setFStatus] = useState("");
+
   // Phase 9: fleet-wide alert health and group/environment placement.
   useEffect(() => {
+    fleetLatest().then((d) => setLatest(d)).catch(() => setLatest(null));
+    fetchGlobalAudit({ limit: 8 }).then((p) => setActivity(p.events || [])).catch(() => setActivity([]));
     alerts.summary().then(setSummary).catch(() => setSummary(null));
     Promise.all([fleet.groups().then((r) => r.groups).catch(() => []), fleet.placements().then((r) => r.placements).catch(() => [])])
       .then(([gs, ps]) => {
@@ -44,6 +52,26 @@ export default function Dashboard() {
   }, []);
 
   const online = servers.filter((s) => s.status === "online").length;
+  const degraded = servers.filter((s) => s.status === "stale").length;
+  const inMaint = servers.filter((s) => s.in_maintenance).length;
+  // Aggregate live utilisation across servers that reported fresh metrics.
+  const agg = (() => {
+    let cpu = 0, n = 0, memU = 0, memT = 0, dU = 0, dT = 0, rx = 0, tx = 0;
+    for (const { metrics } of latest?.servers ?? []) {
+      const m = metrics?.metrics;
+      if (!m) continue;
+      n++; cpu += m.cpu.usage_percent;
+      memU += m.memory.used_bytes; memT += m.memory.total_bytes;
+      for (const d of m.disks) { dU += d.used_bytes; dT += d.total_bytes; }
+      if (m.network.rate_valid) { rx += m.network.rx_bytes_per_sec; tx += m.network.tx_bytes_per_sec; }
+    }
+    const p = (u: number, t: number) => (t > 0 ? `${((u / t) * 100).toFixed(1)}%` : "—");
+    return { cpu: n ? `${(cpu / n).toFixed(1)}%` : "—", mem: p(memU, memT), disk: p(dU, dT), net: n ? `↓ ${formatBitsPerSec(rx)} ↑ ${formatBitsPerSec(tx)}` : "—" };
+  })();
+  const visible = servers.filter((s) =>
+    (!fGroup || placements[s.id]?.group_id === fGroup) &&
+    (!fEnv || (placements[s.id]?.environment ?? "production") === fEnv) &&
+    (!fStatus || s.status === fStatus));
   const envCounts = new Map<string, number>();
   for (const srv of servers) {
     const env = placements[srv.id]?.environment ?? "production";
@@ -83,8 +111,14 @@ export default function Dashboard() {
           {[
             ["Total servers", servers.length],
             ["Online", online],
-            ["Offline / pending", servers.length - online],
+            ["Offline / pending", servers.length - online - degraded],
+            ["Degraded", degraded],
+            ["In maintenance", inMaint],
             ["Agent coverage", `${servers.filter((s) => s.last_seen).length}/${servers.length}`],
+            ["Fleet CPU (avg)", agg.cpu],
+            ["Fleet memory", agg.mem],
+            ["Fleet storage", agg.disk],
+            ["Network throughput", agg.net],
           ].map(([k, v]) => (
             <div className="card" key={String(k)}>
               <div className="muted" style={{ fontSize: 12 }}>
@@ -128,7 +162,35 @@ export default function Dashboard() {
         </section>
 
         <section className="card" style={{ marginTop: 20 }}>
+          <h2 style={{ fontSize: 16, marginTop: 0 }}>Latest administrative activity</h2>
+          {activity.length === 0 ? <p className="muted">No recent activity.</p> : (
+            <ul style={{ listStyle: "none", padding: 0, margin: 0, display: "grid", gap: 6 }}>
+              {activity.map((e) => (
+                <li key={e.id} style={{ fontSize: 13 }}>
+                  <span className="mono">{e.action}</span> <span className="muted">by {e.actor} · {new Date(e.created_at).toLocaleString()}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          <Link className="btn secondary touch" style={{ marginTop: 10 }} href="/activity">All activity</Link>
+        </section>
+
+        <section className="card" style={{ marginTop: 20 }}>
           <h2 style={{ fontSize: 16, marginTop: 0 }}>Your servers</h2>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
+            <select className="input" style={{ maxWidth: 180 }} value={fGroup} onChange={(e) => setFGroup(e.target.value)} aria-label="Filter by group">
+              <option value="">All groups</option>
+              {groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+            </select>
+            <select className="input" style={{ maxWidth: 180 }} value={fEnv} onChange={(e) => setFEnv(e.target.value)} aria-label="Filter by environment">
+              <option value="">All environments</option>
+              {ENVIRONMENTS.map((env) => <option key={env} value={env}>{env}</option>)}
+            </select>
+            <select className="input" style={{ maxWidth: 180 }} value={fStatus} onChange={(e) => setFStatus(e.target.value)} aria-label="Filter by status">
+              <option value="">All statuses</option>
+              {["online", "stale", "offline", "disconnected", "pending"].map((st) => <option key={st} value={st}>{statusInfo(st).label}</option>)}
+            </select>
+          </div>
           {error ? (
             <div style={{ padding: "12px 0" }}>
               <div
@@ -164,7 +226,7 @@ export default function Dashboard() {
                   </tr>
                 </thead>
                 <tbody>
-                  {servers.map((s) => (
+                  {visible.map((s) => (
                     <tr key={s.id}>
                       <td data-label="Server">
                         <strong className="wrap-anywhere">{s.name}</strong>
