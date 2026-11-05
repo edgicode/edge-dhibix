@@ -129,7 +129,7 @@ func (a *API) createFleetGroup(w http.ResponseWriter, r *http.Request) {
 		Description string `json:"description"`
 		Color       string `json:"color"`
 	}
-	if !decodeBody(w, r, &in) {
+	if !decodeJSONBody(w, r, &in) {
 		return
 	}
 	in.Name = strings.TrimSpace(in.Name)
@@ -186,7 +186,7 @@ func (a *API) assignServerGroup(w http.ResponseWriter, r *http.Request) {
 		GroupID     *string `json:"group_id"`
 		Environment string  `json:"environment"`
 	}
-	if !decodeBody(w, r, &in) {
+	if !decodeJSONBody(w, r, &in) {
 		return
 	}
 	if in.Environment == "" {

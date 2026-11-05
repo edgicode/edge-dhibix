@@ -14,6 +14,7 @@ const globalItems: NavItem[] = [
   { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
   { label: "Servers", href: "/servers", icon: Server },
   { label: "Monitoring", href: "/monitoring", icon: Activity },
+  { label: "Observability", href: "/observability", icon: Boxes },
   { label: "Alerts", href: "/alerts", icon: AlertTriangle },
   { label: "Maintenance", href: "/maintenance", icon: Wrench },
   { label: "Backups", href: "/backups", icon: DatabaseBackup },
@@ -80,8 +81,6 @@ export function Sidebar({ open = false, onNavigate }: { open?: boolean; onNaviga
         <nav>
           <div className="navlabel">Infrastructure</div>
           {globalItems.map((x) => <NavLink key={x.href} item={x} active={path.startsWith(x.href)} onNavigate={onNavigate} />)}
-          <div className="navlabel">Resources</div>
-          <a className="navlink" href="https://grafana.com/" target="_blank" rel="noreferrer" onClick={onNavigate} title="Observability stack"><Boxes size={17} /><span>Observability stack</span></a>
         </nav>
       )}
     </aside>

@@ -131,7 +131,7 @@ func (a *API) saveChannel(w http.ResponseWriter, r *http.Request) {
 		}
 		in = prev
 	}
-	if !decodeBody(w, r, &in) {
+	if !decodeJSONBody(w, r, &in) {
 		return
 	}
 	in.ID = id
@@ -291,7 +291,7 @@ func (a *API) saveIntegration(w http.ResponseWriter, r *http.Request) {
 		in = cur
 		in.APIToken = ""
 	}
-	if !decodeBody(w, r, &in) {
+	if !decodeJSONBody(w, r, &in) {
 		return
 	}
 	in.ID = id

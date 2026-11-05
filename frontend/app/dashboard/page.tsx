@@ -3,13 +3,28 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { Shell } from "../../components/shell";
-import { api, Server, statusInfo } from "../../lib/api";
+import { AlertSummary, ENVIRONMENTS, FleetGroup, Server, alerts, api, fleet, statusInfo } from "../../lib/api";
 import { RefreshCw, Plus, AlertCircle } from "lucide-react";
 
 export default function Dashboard() {
   const [servers, setServers] = useState<Server[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [summary, setSummary] = useState<AlertSummary | null>(null);
+  const [groups, setGroups] = useState<FleetGroup[]>([]);
+  const [placements, setPlacements] = useState<Record<string, { group_id?: string; environment: string }>>({});
+
+  // Phase 9: fleet-wide alert health and group/environment placement.
+  useEffect(() => {
+    alerts.summary().then(setSummary).catch(() => setSummary(null));
+    Promise.all([fleet.groups().then((r) => r.groups).catch(() => []), fleet.placements().then((r) => r.placements).catch(() => [])])
+      .then(([gs, ps]) => {
+        setGroups(gs);
+        const map: Record<string, { group_id?: string; environment: string }> = {};
+        for (const p of ps) map[p.server_id] = { group_id: p.group_id, environment: p.environment };
+        setPlacements(map);
+      });
+  }, []);
 
   const loadServers = async () => {
     setLoading(true);
@@ -29,6 +44,11 @@ export default function Dashboard() {
   }, []);
 
   const online = servers.filter((s) => s.status === "online").length;
+  const envCounts = new Map<string, number>();
+  for (const srv of servers) {
+    const env = placements[srv.id]?.environment ?? "production";
+    envCounts.set(env, (envCounts.get(env) ?? 0) + 1);
+  }
 
   return (
     <Shell>
@@ -73,6 +93,38 @@ export default function Dashboard() {
               <div className="metric">{loading && servers.length === 0 ? "..." : v}</div>
             </div>
           ))}
+        </section>
+
+        <section className="grid" style={{ marginTop: 16 }}>
+          <div className="card">
+            <div className="muted" style={{ fontSize: 12 }}>Active alerts</div>
+            <div className="metric">{summary ? summary.active : "—"}</div>
+            <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
+              {summary && summary.critical > 0 ? `${summary.critical} critical` : "No critical alerts"}
+            </div>
+            <Link className="btn secondary touch" style={{ marginTop: 10 }} href="/alerts">View alerts</Link>
+          </div>
+          <div className="card">
+            <div className="muted" style={{ fontSize: 12 }}>Environments</div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
+              {ENVIRONMENTS.map((env) => (
+                <span key={env} className="pill pill-idle" style={{ fontSize: 12 }}>{env}: {envCounts.get(env) ?? 0}</span>
+              ))}
+            </div>
+            <Link className="btn secondary touch" style={{ marginTop: 10 }} href="/settings">Manage placement</Link>
+          </div>
+          <div className="card">
+            <div className="muted" style={{ fontSize: 12 }}>Server groups</div>
+            <div className="metric">{groups.length}</div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 6 }}>
+              {groups.slice(0, 6).map((g) => (
+                <span key={g.id} className="pill pill-idle" style={{ fontSize: 12 }}>
+                  <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: 2, background: g.color, marginRight: 6, verticalAlign: 0 }} />
+                  {g.name} ({g.server_count})
+                </span>
+              ))}
+            </div>
+          </div>
         </section>
 
         <section className="card" style={{ marginTop: 20 }}>

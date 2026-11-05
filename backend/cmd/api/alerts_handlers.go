@@ -51,7 +51,7 @@ func idParam(w http.ResponseWriter, r *http.Request, what string) (string, bool)
 	return id, true
 }
 
-func decodeBody(w http.ResponseWriter, r *http.Request, v any) bool {
+func decodeJSONBody(w http.ResponseWriter, r *http.Request, v any) bool {
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(v); err != nil {
 		writeError(w, 400, "invalid request body")
 		return false
@@ -199,7 +199,7 @@ func (a *API) saveAlertRule(w http.ResponseWriter, r *http.Request) {
 		}
 		in = cur
 	}
-	if !decodeBody(w, r, &in) {
+	if !decodeJSONBody(w, r, &in) {
 		return
 	}
 	in.ID = id
