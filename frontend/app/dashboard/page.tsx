@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { Shell } from "../../components/shell";
-import { AlertSummary, AuditEvent, ENVIRONMENTS, FleetGroup, FleetLatest, Server, alerts, api, fetchGlobalAudit, fleet, fleetLatest, formatBitsPerSec, statusInfo } from "../../lib/api";
+import { AlertSummary, AuditEvent, ENVIRONMENTS, FleetGroup, FleetLatest, Server, alerts, api, fetchGlobalAudit, fleet, fleetLatest, formatBitsPerSec, backup, BackupStats, statusInfo } from "../../lib/api";
 import { RefreshCw, Plus, AlertCircle } from "lucide-react";
 
 export default function Dashboard() {
@@ -19,6 +19,14 @@ export default function Dashboard() {
   const [fGroup, setFGroup] = useState("");
   const [fEnv, setFEnv] = useState("");
   const [fStatus, setFStatus] = useState("");
+  const [bk, setBk] = useState<{ stats: BackupStats; next_scheduled?: string } | null>(null);
+  const [upcoming, setUpcoming] = useState<{ title: string; start: string }[]>([]);
+  useEffect(() => {
+    backup.stats().then(setBk).catch(() => setBk(null));
+    const now = new Date(), to = new Date(now.getTime() + 14 * 86400000);
+    api<{ events?: { title: string; start: string }[] }>(`/maintenance/calendar?from=${encodeURIComponent(now.toISOString())}&to=${encodeURIComponent(to.toISOString())}`)
+      .then((r) => setUpcoming((r.events || []).sort((a, b) => a.start.localeCompare(b.start)).slice(0, 5))).catch(() => setUpcoming([]));
+  }, []);
 
   // Phase 9: fleet-wide alert health and group/environment placement.
   useEffect(() => {
@@ -265,6 +273,29 @@ export default function Dashboard() {
               {servers.length === 0 && <p className="muted">No servers registered yet.</p>}
             </div>
           )}
+        </section>
+
+        <section className="grid" style={{ marginTop: 24, gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))" }}>
+          <div className="card">
+            <h2 style={{ fontSize: 16, marginTop: 0 }}>Upcoming maintenance</h2>
+            {upcoming.length === 0 ? <p className="muted">Nothing scheduled in the next 14 days.</p> : (
+              <ul style={{ margin: 0, paddingLeft: 18 }}>{upcoming.map((u, i) => <li key={i}><strong>{u.title}</strong> <span className="muted">{new Date(u.start).toLocaleString()}</span></li>)}</ul>
+            )}
+            <Link href="/maintenance" className="btn secondary touch" style={{ marginTop: 10 }}>Open maintenance</Link>
+          </div>
+          <div className="card">
+            <h2 style={{ fontSize: 16, marginTop: 0 }}>Backup health</h2>
+            {!bk ? <p className="muted">Backup status unavailable.</p> : (
+              <div style={{ display: "grid", gap: 4, fontSize: 13 }}>
+                <span>Succeeded (24h): <strong>{bk.stats.succeeded_24h}</strong></span>
+                <span>Failed (24h): <strong className={bk.stats.failed_24h ? "pill pill-bad" : ""}>{bk.stats.failed_24h}</strong></span>
+                <span>Running: <strong>{bk.stats.running}</strong></span>
+                <span>Last success: {bk.stats.last_success_at ? new Date(bk.stats.last_success_at).toLocaleString() : "never"}</span>
+                <span>Next scheduled: {bk.next_scheduled ? new Date(bk.next_scheduled).toLocaleString() : "none"}</span>
+              </div>
+            )}
+            <Link href="/backups" className="btn secondary touch" style={{ marginTop: 10 }}>Open backups</Link>
+          </div>
         </section>
       </main>
     </Shell>

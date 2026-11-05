@@ -129,12 +129,15 @@ export default function AlertsPage() {
                         <td data-label="Alert" className="wrap-anywhere"><strong>{a.title}</strong><br /><span className="muted" style={{ fontSize: 12 }}>{a.message}</span></td>
                         <td data-label="Server" className="wrap-anywhere">{a.server_name ? <>{a.server_name}<br /><span className="muted mono" style={{ fontSize: 11 }}>{a.server_host}</span></> : "—"}</td>
                         <td data-label="Value" className="mono">{fmtValue(a) || "—"}</td>
-                        <td data-label="Status"><span className={statusPill(a.status)}>{a.status}</span></td>
+                        <td data-label="Status"><span className={statusPill(a.status)}>{a.status}</span>{(a.escalation_level ?? 0) > 0 && <span className="pill pill-bad" style={{ marginLeft: 4 }}>Escalated ×{a.escalation_level}</span>}<br /><span className="muted" style={{ fontSize: 11 }}>{a.assigned_to ? `Owner: ${a.assigned_to}` : "Unassigned"}</span></td>
                         <td data-label="Raised" className="muted">{fmtAgo(a.created_at)}</td>
                         <td className="row-action">
                           <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
                             {a.status !== "acknowledged" && a.status !== "resolved" && (
                               <button type="button" className="btn secondary touch" onClick={() => act(() => alerts.ack(a.id!), "Alert acknowledged.")}>Ack</button>
+                            )}
+                            {a.status !== "resolved" && (
+                              <button type="button" className="btn secondary touch" onClick={() => { const who = window.prompt("Assign to (leave empty to unassign)", a.assigned_to || ""); if (who !== null) act(() => alerts.assign(a.id!, who.trim()), who.trim() ? `Assigned to ${who.trim()}.` : "Alert unassigned."); }}>Assign</button>
                             )}
                             {a.status !== "resolved" && (
                               <button type="button" className="btn secondary touch" onClick={() => act(() => alerts.resolve(a.id!), "Alert resolved.")}>Resolve</button>

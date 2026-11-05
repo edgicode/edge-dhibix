@@ -7,9 +7,9 @@ import Link from "next/link";
 import { Plus, RefreshCw } from "lucide-react";
 import { Shell } from "../../components/shell";
 import { ErrorBanner, NoticeBanner, errMsg } from "../../components/admin/admin-ui";
-import { ENVIRONMENTS, FleetGroup, Server, api, fleet, statusInfo } from "../../lib/api";
+import { BulkAction, ENVIRONMENTS, FleetGroup, SERVER_ROLES, Server, api, fleet, statusInfo } from "../../lib/api";
 
-type Row = Server & { group_id?: string; environment: string };
+type Row = Server & { group_id?: string; environment: string; role: string; tags: string[] };
 
 export default function ServersPage() {
   const [rows, setRows] = useState<Row[]>([]);
@@ -25,6 +25,9 @@ export default function ServersPage() {
   const [bulkGroup, setBulkGroup] = useState("");
   const [bulkEnv, setBulkEnv] = useState("");
   const [busy, setBusy] = useState(false);
+  const [fRole, setFRole] = useState("");
+  const [bulkAction, setBulkAction] = useState<BulkAction>("set_role");
+  const [bulkValue, setBulkValue] = useState("");
 
   const load = async () => {
     setLoading(true); setError(null);
@@ -33,7 +36,7 @@ export default function ServersPage() {
       setGroups(gs.groups);
       setRows((list || []).map((s) => {
         const p = pl.placements.find((x) => x.server_id === s.id);
-        return { ...s, group_id: p?.group_id, environment: p?.environment ?? "production" };
+        return { ...s, group_id: p?.group_id, environment: p?.environment ?? "production", role: p?.role ?? "general", tags: p?.tags ?? [] };
       }));
     } catch (e) { setError(errMsg(e)); } finally { setLoading(false); }
   };
@@ -41,9 +44,9 @@ export default function ServersPage() {
 
   const visible = useMemo(() => rows.filter((s) => {
     const t = q.trim().toLowerCase();
-    return (!t || [s.name, s.host, s.hostname, s.os, s.kind].some((v) => (v || "").toLowerCase().includes(t))) &&
-      (!fGroup || s.group_id === fGroup) && (!fEnv || s.environment === fEnv) && (!fStatus || s.status === fStatus);
-  }), [rows, q, fGroup, fEnv, fStatus]);
+    return (!t || [s.name, s.host, s.hostname, s.os, s.kind, ...s.tags].some((v) => (v || "").toLowerCase().includes(t))) &&
+      (!fGroup || s.group_id === fGroup) && (!fEnv || s.environment === fEnv) && (!fStatus || s.status === fStatus) && (!fRole || s.role === fRole);
+  }), [rows, q, fGroup, fEnv, fStatus, fRole]);
 
   const toggle = (id: string) => setSel((p) => { const n = new Set(p); n.has(id) ? n.delete(id) : n.add(id); return n; });
   const allOn = visible.length > 0 && visible.every((s) => sel.has(s.id));
@@ -51,17 +54,25 @@ export default function ServersPage() {
 
   const applyBulk = async () => {
     setBusy(true); setError(null);
-    let ok = 0;
+    const ids = [...sel];
     try {
-      for (const s of rows.filter((r) => sel.has(r.id))) {
-        const g = bulkGroup === "" ? s.group_id ?? null : bulkGroup === "none" ? null : bulkGroup;
-        await fleet.assign(s.id, g, bulkEnv || s.environment);
-        ok++;
-      }
-      setNotice(`Updated ${ok} server${ok === 1 ? "" : "s"}.`);
+      let ok = 0, failed = 0;
+      if (bulkEnv) { const r = await fleet.bulk(ids, "set_environment", bulkEnv); ok = r.succeeded; failed += r.failed; }
+      if (bulkGroup) { const r = await fleet.bulk(ids, "set_group", bulkGroup === "none" ? null : bulkGroup); ok = r.succeeded; failed += r.failed; }
+      setNotice(`Updated ${ok} server${ok === 1 ? "" : "s"}${failed ? `, ${failed} failed` : ""}.`);
       setSel(new Set()); setBulkGroup(""); setBulkEnv("");
       load();
-    } catch (e) { setError(`Updated ${ok}, then failed: ${errMsg(e)}`); } finally { setBusy(false); }
+    } catch (e) { setError(errMsg(e)); } finally { setBusy(false); }
+  };
+  const applyAction = async () => {
+    setBusy(true); setError(null);
+    try {
+      const value = bulkAction === "set_tags" ? bulkValue.split(",").map((t) => t.trim()).filter(Boolean) : bulkValue.trim();
+      const r = await fleet.bulk([...sel], bulkAction, value);
+      const firstErr = r.results.find((x) => !x.ok)?.error;
+      setNotice(`Updated ${r.succeeded} server${r.succeeded === 1 ? "" : "s"}${r.failed ? `, ${r.failed} failed (${firstErr})` : ""}.`);
+      setBulkValue(""); load();
+    } catch (e) { setError(errMsg(e)); } finally { setBusy(false); }
   };
 
   return (
@@ -98,7 +109,32 @@ export default function ServersPage() {
               <option value="">All statuses</option>
               {["online", "stale", "offline", "disconnected", "pending"].map((st) => <option key={st} value={st}>{statusInfo(st).label}</option>)}
             </select>
+            <select className="input" style={{ maxWidth: 170 }} value={fRole} onChange={(e) => setFRole(e.target.value)} aria-label="Filter by role">
+              <option value="">All roles</option>
+              {SERVER_ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
+            </select>
           </div>
+
+          {sel.size > 0 && (
+            <div className="card" style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 12 }}>
+              <strong style={{ fontSize: 13 }}>Role &amp; tags</strong>
+              <select className="input" style={{ maxWidth: 170 }} value={bulkAction} onChange={(e) => { setBulkAction(e.target.value as BulkAction); setBulkValue(""); }} aria-label="Bulk action">
+                <option value="set_role">Set role</option>
+                <option value="add_tag">Add tag</option>
+                <option value="remove_tag">Remove tag</option>
+                <option value="set_tags">Replace tags</option>
+              </select>
+              {bulkAction === "set_role" ? (
+                <select className="input" style={{ maxWidth: 170 }} value={bulkValue} onChange={(e) => setBulkValue(e.target.value)} aria-label="Role">
+                  <option value="">Choose role…</option>
+                  {SERVER_ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
+                </select>
+              ) : (
+                <input className="input" style={{ maxWidth: 220 }} placeholder={bulkAction === "set_tags" ? "tag1, tag2" : "tag"} value={bulkValue} onChange={(e) => setBulkValue(e.target.value)} aria-label="Tag value" />
+              )}
+              <button type="button" className="btn touch" disabled={busy || (bulkAction !== "set_tags" && !bulkValue.trim())} onClick={applyAction}>{busy ? "Applying…" : "Apply"}</button>
+            </div>
+          )}
 
           {sel.size > 0 && (
             <div className="card" style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 12 }}>
@@ -123,7 +159,7 @@ export default function ServersPage() {
               <table className="table table-stack">
                 <thead><tr>
                   <th><input type="checkbox" checked={allOn} aria-label="Select all" onChange={() => setSel(allOn ? new Set() : new Set(visible.map((s) => s.id)))} /></th>
-                  <th>Server</th><th>Type</th><th>Group</th><th>Environment</th><th>OS</th><th>Agent</th><th>Status</th><th></th>
+                  <th>Server</th><th>Type</th><th>Role</th><th>Tags</th><th>Group</th><th>Environment</th><th>OS</th><th>Agent</th><th>Status</th><th></th>
                 </tr></thead>
                 <tbody>
                   {visible.map((s) => (
@@ -131,6 +167,8 @@ export default function ServersPage() {
                       <td><input type="checkbox" checked={sel.has(s.id)} onChange={() => toggle(s.id)} aria-label={`Select ${s.name}`} /></td>
                       <td data-label="Server" className="wrap-anywhere"><strong>{s.name}</strong><br /><span className="muted mono" style={{ fontSize: 11 }}>{s.host}</span></td>
                       <td data-label="Type">{s.kind}</td>
+                      <td data-label="Role">{s.role}</td>
+                      <td data-label="Tags">{s.tags.length ? s.tags.map((t) => <span key={t} className="pill pill-idle" style={{ marginRight: 4 }}>{t}</span>) : "—"}</td>
                       <td data-label="Group">{groupName(s.group_id)}</td>
                       <td data-label="Environment">{s.environment}</td>
                       <td data-label="OS">{s.os || "—"}</td>

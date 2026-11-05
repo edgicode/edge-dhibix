@@ -112,6 +112,11 @@ func validateGlobalSetting(key string, obj map[string]any) string {
 	case "security":
 		return num("session_timeout_minutes", 5, 43200)
 	}
+	for _, b := range globalSettingBounds[key] {
+		if m := num(b.name, b.min, b.max); m != "" {
+			return m
+		}
+	}
 	return ""
 }
 
@@ -220,4 +225,21 @@ func (a *API) assignServerGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	a.audit(r, "server.placement.updated", id, map[string]any{"group_id": in.GroupID, "environment": in.Environment})
 	writeJSON(w, 200, store.ServerPlacement{ServerID: id, GroupID: in.GroupID, Environment: in.Environment})
+}
+
+type settingBound struct {
+	name     string
+	min, max float64
+}
+
+// globalSettingBounds are numeric limits for the Phase 9 settings sections.
+var globalSettingBounds = map[string][]settingBound{
+	"agent_management":     {{"telemetry_interval_seconds", 5, 3600}},
+	"monitoring_defaults":  {{"cpu_alert_percent", 1, 100}, {"memory_alert_percent", 1, 100}, {"disk_alert_percent", 1, 100}, {"raw_retention_days", 1, 90}},
+	"alert_policies":       {{"escalate_after_minutes", 1, 1440}, {"max_escalation_level", 1, 10}},
+	"backup_defaults":      {{"retention_days", 1, 3650}},
+	"maintenance_defaults": {{"window_minutes", 5, 1440}},
+	"ssh":                  {{"default_port", 1, 65535}, {"session_timeout_minutes", 1, 1440}, {"max_sessions", 1, 50}},
+	"operation_policies":   {{"default_timeout_seconds", 10, 86400}, {"max_concurrent_per_server", 1, 20}},
+	"audit":                {{"retention_days", 30, 3650}},
 }

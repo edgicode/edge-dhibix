@@ -83,6 +83,8 @@ export default function SettingsPage() {
           />
         </section>
 
+        {EXTRA_SECTIONS.map((sec) => <ExtraSection key={sec.key} s={sec} onSaved={setNotice} />)}
+
         <section className="card" style={{ marginTop: 20 }}>
           <h2 style={{ fontSize: 16, marginTop: 0 }}>Server groups</h2>
           <GroupManager
@@ -134,7 +136,31 @@ export default function SettingsPage() {
   );
 }
 
-type SettingField = { key: string; label: string; min?: number; max?: number; toggle?: boolean };
+type SettingField = { key: string; label: string; min?: number; max?: number; toggle?: boolean; options?: string[]; text?: boolean };
+
+const EXTRA_SECTIONS: { key: string; title: string; fields: SettingField[] }[] = [
+  { key: "infrastructure", title: "Infrastructure", fields: [{ key: "organization", label: "Organization name", text: true }, { key: "default_environment", label: "Default environment", options: ["production", "staging", "development", "testing"] }, { key: "default_role", label: "Default server role", options: ["general", "web", "api", "application", "database", "storage", "mail", "worker"] }] },
+  { key: "agent_management", title: "Agent management", fields: [{ key: "auto_update", label: "Automatic agent updates", toggle: true }, { key: "update_channel", label: "Update channel", options: ["stable", "beta"] }, { key: "telemetry_interval_seconds", label: "Telemetry interval (seconds)", min: 5, max: 3600 }] },
+  { key: "monitoring_defaults", title: "Monitoring defaults", fields: [{ key: "cpu_alert_percent", label: "CPU alert %", min: 1, max: 100 }, { key: "memory_alert_percent", label: "Memory alert %", min: 1, max: 100 }, { key: "disk_alert_percent", label: "Disk alert %", min: 1, max: 100 }, { key: "raw_retention_days", label: "Raw metric retention (days)", min: 1, max: 90 }] },
+  { key: "alert_policies", title: "Alert policies", fields: [{ key: "escalation_enabled", label: "Escalate unacknowledged alerts", toggle: true }, { key: "escalate_after_minutes", label: "Escalate after (minutes)", min: 1, max: 1440 }, { key: "max_escalation_level", label: "Maximum escalation level", min: 1, max: 10 }, { key: "renotify_on_escalation", label: "Re-notify channels on escalation", toggle: true }] },
+  { key: "backup_defaults", title: "Backup defaults", fields: [{ key: "retention_days", label: "Retention (days)", min: 1, max: 3650 }, { key: "verify_after_backup", label: "Verify after backup", toggle: true }, { key: "compression", label: "Compression", options: ["zstd", "gzip", "none"] }] },
+  { key: "backup_storage", title: "Backup storage", fields: [{ key: "default_destination", label: "Default destination name", text: true }, { key: "encrypt_at_rest", label: "Encrypt at rest", toggle: true }] },
+  { key: "maintenance_defaults", title: "Maintenance defaults", fields: [{ key: "window_minutes", label: "Default window (minutes)", min: 5, max: 1440 }, { key: "suppress_alerts", label: "Suppress alerts during maintenance", toggle: true }, { key: "require_approval", label: "Require approval", toggle: true }] },
+  { key: "ssh", title: "SSH", fields: [{ key: "default_port", label: "Default port", min: 1, max: 65535 }, { key: "default_user", label: "Default user", text: true }, { key: "session_timeout_minutes", label: "Session timeout (minutes)", min: 1, max: 1440 }, { key: "max_sessions", label: "Max sessions per server", min: 1, max: 50 }] },
+  { key: "operation_policies", title: "Operation policies", fields: [{ key: "require_confirmation", label: "Require confirmation for risky operations", toggle: true }, { key: "default_timeout_seconds", label: "Default timeout (seconds)", min: 10, max: 86400 }, { key: "max_concurrent_per_server", label: "Max concurrent per server", min: 1, max: 20 }] },
+  { key: "audit", title: "Audit", fields: [{ key: "retention_days", label: "Retention (days)", min: 30, max: 3650 }, { key: "export_enabled", label: "Allow activity export", toggle: true }] },
+];
+
+function ExtraSection({ s, onSaved }: { s: { key: string; title: string; fields: SettingField[] }; onSaved: (m: string) => void }) {
+  const data = useAgentData<Record<string, unknown>>(() => globalSettings.get(s.key), []);
+  return (
+    <section className="card" style={{ marginTop: 20 }}>
+      <h2 style={{ fontSize: 16, marginTop: 0 }}>{s.title}</h2>
+      {data.error && <ErrorBanner message={data.error} />}
+      <SettingEditor settingsKey={s.key} data={data} fields={s.fields} onSaved={() => onSaved(`${s.title} settings saved.`)} />
+    </section>
+  );
+}
 
 function SettingEditor({ settingsKey, data, fields, onSaved }: { settingsKey: string; data: { data: Record<string, unknown> | null; loading: boolean; reload: () => void }; fields: SettingField[]; onSaved: () => void }) {
   const [values, setValues] = useState<Record<string, unknown> | null>(null);
@@ -169,7 +195,13 @@ function SettingEditor({ settingsKey, data, fields, onSaved }: { settingsKey: st
       {fields.map((f) => (
         <label key={f.key} style={{ display: "grid", gap: 4 }}>
           <span className="muted" style={{ fontSize: 12 }}>{f.label}</span>
-          {f.toggle ? (
+          {f.options ? (
+            <select className="input" value={String(current[f.key] ?? "")} onChange={(e) => setValues({ ...current, [f.key]: e.target.value })}>
+              {f.options.map((o) => <option key={o} value={o}>{o}</option>)}
+            </select>
+          ) : f.text ? (
+            <input className="input" value={String(current[f.key] ?? "")} onChange={(e) => setValues({ ...current, [f.key]: e.target.value })} />
+          ) : f.toggle ? (
             <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <input
                 type="checkbox"

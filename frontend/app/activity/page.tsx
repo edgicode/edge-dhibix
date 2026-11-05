@@ -4,9 +4,9 @@ import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
 import { Shell } from "../../components/shell";
-import { AuditEvent, Server, api, fetchGlobalAudit } from "../../lib/api";
+import { AuditEvent, Server, api, downloadAuditExport, fetchGlobalAudit } from "../../lib/api";
 
-const ACTIONS: [string, string][] = [["", "All actions"], ["operation.", "Operations"], ["server.", "Servers"], ["agent.", "Agents"], ["user.", "Users"], ["auth.", "Authentication"]];
+const ACTIONS: [string, string][] = [["", "All actions"], ["operation.", "Operations"], ["server.", "Servers"], ["agent.", "Agents"], ["user.", "Users"], ["auth.", "Authentication"], ["alert.", "Alerts"], ["fleet.", "Fleet"], ["audit.", "Audit"]];
 const PAGE = 50;
 
 function resultTone(e: AuditEvent): string {
@@ -53,7 +53,10 @@ export default function ActivityPage() {
             <h1 className="page-title" style={{ margin: "0 0 6px" }}>Activity</h1>
             <p className="muted" style={{ margin: 0 }}>Tamper-resistant audit trail of actions across every server.</p>
           </div>
-          <div className="page-header-actions">
+          <div className="page-header-actions" style={{ display: "flex", gap: 8 }}>
+            {(["csv", "json"] as const).map((f) => (
+              <button key={f} type="button" className="btn secondary touch" onClick={() => downloadAuditExport(f, { server_id: serverId, action_prefix: prefix }).catch((e) => setError(e instanceof Error ? e.message : "Export failed"))}>Export {f.toUpperCase()}</button>
+            ))}
             <button type="button" className="btn secondary touch" onClick={() => load()} disabled={loading}>
               <RefreshCw size={13} className={loading ? "spin" : ""} style={{ marginRight: 5 }} />Refresh
             </button>

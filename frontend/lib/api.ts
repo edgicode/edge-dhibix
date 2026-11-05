@@ -708,13 +708,15 @@ export const silenceServerAlerts = (serverId:string, minutes:number) => api<Serv
 export type AlertMetric = "cpu" | "memory" | "disk" | "agent_offline" | "backup_failure" | "restore_failure" | "maintenance_failure";
 export type AlertSeverity = "critical" | "warning" | "info";
 export type AlertStatus = "active" | "acknowledged" | "resolved";
-export type Alert = { id:string; server_id?:string; server_name?:string; server_host?:string; rule_id?:string; metric:string; severity:AlertSeverity|string; title:string; message:string; value?:number; threshold?:number; status:AlertStatus|string; created_at:string; acknowledged_at?:string; acknowledged_by?:string; resolved_at?:string };
+export type Alert = { id:string; server_id?:string; server_name?:string; server_host?:string; rule_id?:string; metric:string; severity:AlertSeverity|string; title:string; message:string; value?:number; threshold?:number; status:AlertStatus|string; created_at:string; acknowledged_at?:string; acknowledged_by?:string; resolved_at?:string; assigned_to?:string; assigned_at?:string; escalation_level?:number; escalated_at?:string };
 export type AlertSummary = { active:number; critical:number; warning:number; info:number; acknowledged:number; resolved_today:number };
 export type AlertRule = { id?:string; name:string; metric:AlertMetric|string; operator:"gt"|"lt"|"eq"|string; threshold:number; duration_seconds:number; severity:AlertSeverity|string; enabled:boolean; created_at?:string };
 export const ALERT_METRICS: { value:AlertMetric; label:string }[] = [
   { value:"cpu", label:"CPU usage %" }, { value:"memory", label:"Memory usage %" }, { value:"disk", label:"Disk usage %" },
   { value:"agent_offline", label:"Agent offline (seconds)" }, { value:"backup_failure", label:"Backup failures" },
   { value:"restore_failure", label:"Restore test failures" }, { value:"maintenance_failure", label:"Maintenance failures" },
+  { value:"disk_health" as AlertMetric, label:"Fullest filesystem %" }, { value:"network" as AlertMetric, label:"Network throughput (Mbit/s)" },
+  { value:"service_failure" as AlertMetric, label:"Failed systemd services" }, { value:"certificate_expiry" as AlertMetric, label:"TLS certificate days left" },
 ];
 export type NotificationChannelType = "slack" | "discord" | "telegram" | "email" | "webhook";
 export type NotificationChannel = { id?:string; name:string; type:NotificationChannelType|string; config_json:Record<string, unknown>; enabled:boolean; created_at?:string };
@@ -735,7 +737,10 @@ export const INTEGRATION_TYPES: { value:IntegrationType; label:string }[] = [
 export type FleetGroup = { id:string; name:string; description:string; color:string; server_count:number; created_at:string };
 export type ServerEnvironment = "production" | "staging" | "development" | "testing";
 export const ENVIRONMENTS: ServerEnvironment[] = ["production", "staging", "development", "testing"];
-export type ServerPlacement = { server_id:string; group_id?:string; environment:ServerEnvironment|string };
+export type ServerPlacement = { server_id:string; group_id?:string; environment:ServerEnvironment|string; role?:string; tags?:string[] };
+export const SERVER_ROLES = ["general","web","api","application","database","storage","mail","worker"];
+export type BulkAction = "set_role"|"add_tag"|"remove_tag"|"set_tags"|"set_environment"|"set_group";
+export type HistoryPoint = { t:string; cpu_avg?:number|null; memory_avg?:number|null };
 export type PromTargetGroup = { targets:string[]; labels:Record<string, string> };
 export type ChannelTestResult = { ok:boolean; status_code?:number; error?:string };
 export type IntegrationTestResult = { health_status:string; status_code:number; latency_ms:number; message:string };
@@ -751,6 +756,7 @@ export const alerts = {
   saveRule: (rule:AlertRule, id?:string) =>
     api<AlertRule>(id ? `/alert-rules/${encodeURIComponent(id)}` : "/alert-rules", { method: id ? "PUT" : "POST", body: JSON.stringify(rule) }),
   deleteRule: (id:string) => api(`/alert-rules/${encodeURIComponent(id)}`, { method:"DELETE" }),
+  assign: (id:string, assignee:string) => api<{ status:string; assigned_to:string }>(`/alerts/${id}/assign`, j({ assignee })),
 };
 export const notifications = {
   channels: () => api<{ channels:NotificationChannel[] }>("/notifications/channels"),
@@ -782,7 +788,19 @@ export const fleet = {
   placements: () => api<{ placements:ServerPlacement[] }>("/fleet/placements"),
   assign: (serverId:string, groupId:string|null, environment:ServerEnvironment|string) =>
     api(`/servers/${encodeURIComponent(serverId)}/group`, { method:"PUT", body: JSON.stringify({ group_id: groupId, environment }) }),
+  bulk: (serverIds:string[], action:BulkAction, value:unknown) =>
+    api<{ results:{server_id:string; ok:boolean; error?:string}[]; succeeded:number; failed:number }>("/fleet/bulk", j({ server_ids: serverIds, action, value })),
+  history: (serverIds:string[], range:string) =>
+    api<{ range:string; series:Record<string, { points:HistoryPoint[] }> }>(`/fleet/metrics/history?server_ids=${serverIds.join(",")}&range=${encodeURIComponent(range)}`),
 };
+export async function downloadAuditExport(format:"csv"|"json", q:{ server_id?:string; action_prefix?:string } = {}) {
+  const u = new URLSearchParams({ format }); if (q.server_id) u.set("server_id", q.server_id); if (q.action_prefix) u.set("action_prefix", q.action_prefix);
+  const token = getStoredToken();
+  const res = await fetch(`${API_URL}/api/v1/audit/export?${u}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  if (!res.ok) throw new Error(`Export failed (${res.status})`);
+  const blob = await res.blob(); const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = `activity-${new Date().toISOString().slice(0,19).replace(/[:T]/g,"")}.${format}`; a.click(); URL.revokeObjectURL(a.href);
+}
 
 // ---------------------------------------------------------------- Agent self-update
 export type AgentRelease = { tag:string; version:string; name:string; notes:string; prerelease:boolean; published_at:string; url:string; checksums:Record<string,string> };
