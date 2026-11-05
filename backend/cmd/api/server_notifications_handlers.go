@@ -156,25 +156,39 @@ func RedactNotifications(n *store.ServerNotifications) *store.ServerNotification
 	return &out
 }
 
-// MergeChannelSecrets keeps the stored secret for any secret field sent empty or masked.
-func MergeChannelSecrets(c *store.ServerChannel, stored []store.ServerChannel) {
-	if c.Config == nil {
-		c.Config = map[string]string{}
+// MergeChannelSecrets keeps the stored secret for any secret field sent empty or
+// masked. Channels are paired by type and order: the nth incoming channel of a
+// type inherits from the nth stored channel of that type, so two Slack
+// channels never swap or share webhook URLs.
+func MergeChannelSecrets(in []store.ServerChannel, stored []store.ServerChannel) {
+	byType := map[string][]store.ServerChannel{}
+	for _, s := range stored {
+		byType[s.Type] = append(byType[s.Type], s)
 	}
-	for _, k := range channelSecretKeys[c.Type] {
-		v := strings.TrimSpace(c.Config[k])
-		if v != "" && v != SecretMask {
-			continue
+	seen := map[string]int{}
+	for i := range in {
+		c := &in[i]
+		if c.Config == nil {
+			c.Config = map[string]string{}
 		}
-		c.Config[k] = ""
-		for _, old := range stored {
-			if old.Type == c.Type && old.Config[k] != "" {
+		n := seen[c.Type]
+		seen[c.Type] = n + 1
+		var old *store.ServerChannel
+		if prev := byType[c.Type]; n < len(prev) {
+			old = &prev[n]
+		}
+		for _, k := range channelSecretKeys[c.Type] {
+			v := strings.TrimSpace(c.Config[k])
+			if v != "" && v != SecretMask {
+				continue
+			}
+			c.Config[k] = ""
+			if old != nil {
 				c.Config[k] = old.Config[k]
-				break
 			}
 		}
+		c.SecretsSet = nil
 	}
-	c.SecretsSet = nil
 }
 
 func (a *API) getServerNotifications(w http.ResponseWriter, r *http.Request) {
@@ -209,8 +223,8 @@ func (a *API) putServerNotifications(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "database error")
 		return
 	}
+	MergeChannelSecrets(in.Channels, stored.Channels)
 	for i := range in.Channels {
-		MergeChannelSecrets(&in.Channels[i], stored.Channels)
 		// Disabled channels may be saved incomplete; enabled ones must be valid.
 		if err := ValidateChannel(&in.Channels[i]); err != nil && in.Channels[i].Enabled {
 			writeError(w, 422, err.Error())

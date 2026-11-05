@@ -2,6 +2,7 @@ package main
 
 import (
 	"testing"
+	"time"
 
 	"github.com/edgicode/server-admin/backend/internal/store"
 )
@@ -34,5 +35,66 @@ func TestValidateChannel(t *testing.T) {
 	tg := store.ServerChannel{Type: "telegram", Config: map[string]string{"bot_token": "bad", "chat_id": "123"}}
 	if ValidateChannel(&tg) == nil {
 		t.Fatal("invalid telegram token must fail")
+	}
+}
+
+func TestRedactNotificationsMasksSecrets(t *testing.T) {
+	n := &store.ServerNotifications{Channels: []store.ServerChannel{
+		{Type: "telegram", Config: map[string]string{"bot_token": "123:abc", "chat_id": "42"}},
+		{Type: "slack", Config: map[string]string{"webhook_url": ""}},
+	}}
+	out := RedactNotifications(n)
+	if out.Channels[0].Config["bot_token"] != SecretMask || !out.Channels[0].SecretsSet["bot_token"] {
+		t.Fatal("telegram token must be masked and flagged as set")
+	}
+	if out.Channels[0].Config["chat_id"] != "42" {
+		t.Fatal("non-secret fields stay visible")
+	}
+	if out.Channels[1].SecretsSet["webhook_url"] {
+		t.Fatal("empty webhook must report not set")
+	}
+	if n.Channels[0].Config["bot_token"] != "123:abc" {
+		t.Fatal("redaction must not mutate stored data")
+	}
+}
+
+func TestMergeChannelSecretsPreservesStored(t *testing.T) {
+	stored := []store.ServerChannel{
+		{Type: "slack", Config: map[string]string{"webhook_url": "https://hooks.slack.com/one"}},
+		{Type: "slack", Config: map[string]string{"webhook_url": "https://hooks.slack.com/two"}},
+		{Type: "telegram", Config: map[string]string{"bot_token": "123:abc", "chat_id": "1"}},
+	}
+	in := []store.ServerChannel{
+		{Type: "slack", Config: map[string]string{"webhook_url": SecretMask}},
+		{Type: "slack", Config: map[string]string{"webhook_url": ""}},
+		{Type: "telegram", Config: map[string]string{"bot_token": "999:new", "chat_id": "2"}},
+	}
+	MergeChannelSecrets(in, stored)
+	if in[0].Config["webhook_url"] != "https://hooks.slack.com/one" || in[1].Config["webhook_url"] != "https://hooks.slack.com/two" {
+		t.Fatalf("masked/empty secrets must keep their own stored values, got %v %v", in[0].Config, in[1].Config)
+	}
+	if in[2].Config["bot_token"] != "999:new" {
+		t.Fatal("a new secret value must replace the stored one")
+	}
+}
+
+func TestSeverityAndSilence(t *testing.T) {
+	if s, th := severityFor(96, 80, 95); s != "critical" || th != 95 {
+		t.Fatalf("got %s %v", s, th)
+	}
+	if s, _ := severityFor(85, 80, 95); s != "warning" {
+		t.Fatal("expected warning")
+	}
+	if s, _ := severityFor(50, 80, 95); s != "" {
+		t.Fatal("expected no breach")
+	}
+	now := time.Now()
+	later := now.Add(time.Hour)
+	if !isSilenced(&store.ServerAlertRules{SilencedUntil: &later}, now) {
+		t.Fatal("future silenced_until must mute")
+	}
+	past := now.Add(-time.Hour)
+	if isSilenced(&store.ServerAlertRules{SilencedUntil: &past}, now) {
+		t.Fatal("expired silence must not mute")
 	}
 }
