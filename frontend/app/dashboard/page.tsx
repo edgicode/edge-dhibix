@@ -146,41 +146,6 @@ export default function Dashboard() {
             </div>
             <Link className="btn secondary touch" style={{ marginTop: 10 }} href="/alerts">View alerts</Link>
           </div>
-          <div className="card">
-            <div className="muted" style={{ fontSize: 12 }}>Environments</div>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
-              {ENVIRONMENTS.map((env) => (
-                <span key={env} className="pill pill-idle" style={{ fontSize: 12 }}>{env}: {envCounts.get(env) ?? 0}</span>
-              ))}
-            </div>
-            <Link className="btn secondary touch" style={{ marginTop: 10 }} href="/settings">Manage placement</Link>
-          </div>
-          <div className="card">
-            <div className="muted" style={{ fontSize: 12 }}>Server groups</div>
-            <div className="metric">{groups.length}</div>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 6 }}>
-              {groups.slice(0, 6).map((g) => (
-                <span key={g.id} className="pill pill-idle" style={{ fontSize: 12 }}>
-                  <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: 2, background: g.color, marginRight: 6, verticalAlign: 0 }} />
-                  {g.name} ({g.server_count})
-                </span>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        <section className="card" style={{ marginTop: 20 }}>
-          <h2 style={{ fontSize: 16, marginTop: 0 }}>Latest administrative activity</h2>
-          {activity.length === 0 ? <p className="muted">No recent activity.</p> : (
-            <ul style={{ listStyle: "none", padding: 0, margin: 0, display: "grid", gap: 6 }}>
-              {activity.map((e) => (
-                <li key={e.id} style={{ fontSize: 13 }}>
-                  <span className="mono">{e.action}</span> <span className="muted">by {e.actor} · {new Date(e.created_at).toLocaleString()}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-          <Link className="btn secondary touch" style={{ marginTop: 10 }} href="/activity">All activity</Link>
         </section>
 
         <section className="card" style={{ marginTop: 20 }}>

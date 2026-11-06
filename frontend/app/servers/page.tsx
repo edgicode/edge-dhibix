@@ -159,21 +159,34 @@ export default function ServersPage() {
               <table className="table table-stack">
                 <thead><tr>
                   <th><input type="checkbox" checked={allOn} aria-label="Select all" onChange={() => setSel(allOn ? new Set() : new Set(visible.map((s) => s.id)))} /></th>
-                  <th>Server</th><th>Type</th><th>Role</th><th>Tags</th><th>Group</th><th>Environment</th><th>OS</th><th>Agent</th><th>Status</th><th></th>
+                  <th>Server</th><th>ID</th><th>Type</th><th>Host</th><th>OS</th><th>Status</th><th>Role</th><th>Group</th><th>Tags</th><th>Environment</th><th>Agent</th><th></th>
                 </tr></thead>
                 <tbody>
                   {visible.map((s) => (
                     <tr key={s.id}>
                       <td><input type="checkbox" checked={sel.has(s.id)} onChange={() => toggle(s.id)} aria-label={`Select ${s.name}`} /></td>
-                      <td data-label="Server" className="wrap-anywhere"><strong>{s.name}</strong><br /><span className="muted mono" style={{ fontSize: 11 }}>{s.host}</span></td>
+                      <td data-label="Server" className="wrap-anywhere"><strong>{s.name}</strong></td>
+                      <td data-label="ID"><span className="mono wrap-anywhere" style={{ fontSize: 12 }}>{s.id}</span></td>
                       <td data-label="Type">{s.kind}</td>
-                      <td data-label="Role">{s.role}</td>
-                      <td data-label="Tags">{s.tags.length ? s.tags.map((t) => <span key={t} className="pill pill-idle" style={{ marginRight: 4 }}>{t}</span>) : "—"}</td>
-                      <td data-label="Group">{groupName(s.group_id)}</td>
-                      <td data-label="Environment">{s.environment}</td>
+                      <td data-label="Host" className="mono wrap-anywhere" style={{ fontSize: 12 }}>{s.host}</td>
                       <td data-label="OS">{s.os || "—"}</td>
+                      <td data-label="Status">
+                        <span
+                          style={{
+                            color: s.status === "online" ? "#78e0b0" : s.status === "stale" ? "#f4c27b" : s.status === "offline" || s.status === "disconnected" ? "#f59aa3" : "#c0c0c0",
+                            fontWeight: 500,
+                            fontSize: 13,
+                          }}
+                        >
+                          {statusInfo(s.status).label}
+                        </span>
+                        {s.in_maintenance && <span className="pill pill-warn" style={{ marginLeft: 6 }}>Maintenance</span>}
+                      </td>
+                      <td data-label="Role">{s.role}</td>
+                      <td data-label="Group">{groupName(s.group_id)}</td>
+                      <td data-label="Tags">{s.tags.length ? s.tags.map((t) => <span key={t} className="pill pill-idle" style={{ marginRight: 4 }}>{t}</span>) : "—"}</td>
+                      <td data-label="Environment">{s.environment}</td>
                       <td data-label="Agent">{s.agent_version || "—"}</td>
-                      <td data-label="Status">{statusInfo(s.status).label}{s.in_maintenance && <span className="pill pill-warn" style={{ marginLeft: 6 }}>Maintenance</span>}</td>
                       <td className="row-action"><Link className="btn secondary touch" href={`/servers/${s.id}/overview`}>Open</Link></td>
                     </tr>
                   ))}

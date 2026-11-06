@@ -99,7 +99,7 @@ export default async function Page({ params }: { params: Promise<{ serverId: str
             </div>
             <div>
               <h2 style={{ fontSize: 18, margin: 0 }}>Notifications &amp; Webhooks</h2>
-              <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>Configure alert webhooks, Telegram, Slack, and email notifications for this server</div>
+              
             </div>
           </div>
         </Link>
@@ -115,7 +115,7 @@ export default async function Page({ params }: { params: Promise<{ serverId: str
             </div>
             <div>
               <h2 style={{ fontSize: 18, margin: 0 }}>Alert Thresholds</h2>
-              <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>Custom CPU, memory, disk limits, watchdog services and alert muting</div>
+              
             </div>
           </div>
         </Link>

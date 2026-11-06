@@ -26,7 +26,7 @@ export function AgentManager({ serverId }: { serverId: string }) {
           <div>
             <h2 style={{ fontSize: 18, margin: 0, display: "flex", alignItems: "center", gap: 8 }}>
               <Key size={18} color="#6ea8fe" />
-              Agent Enrollment &amp; Authentication
+              Agent Token
             </h2>
           </div>
           <AgentTokenButton serverId={serverId} serverName={serverName} />
