@@ -1,94 +1,156 @@
 # Edgicode Server Admin
 
-Centralized infrastructure management monorepo.
+Private monorepo for centralized infrastructure management across Edgicode-managed Linux servers.
 
-- Frontend: `server-admin.edgicode.com` (Next.js App Router)
-- API: `server-api.edgicode.com` (Go)
-- Agent: Go daemon installed on each managed Linux server
-- Connection model: hybrid agent + SSH. The agent provides telemetry and controlled operations; SSH is retained for break-glass administration and SFTP-compatible workflows.
+- **Dashboard:** `server-admin.edgicode.com` — Next.js App Router frontend.
+- **API:** `server-api.edgicode.com` — Go API with PostgreSQL persistence, inventory, telemetry, operations, audit and SSH terminal broker.
+- **Agent:** Go daemon installed on each managed Linux server. It initiates outbound API connections for telemetry and allowlisted operations.
+- **Connection model:** hybrid agent + SSH. The agent handles routine telemetry and explicitly allowlisted work; SSH is a separately configured break-glass and interactive administration channel.
 
-## Important production boundary
-
-This repository is a production-oriented foundation, not a security-audited turnkey remote-root system. Before exposing it publicly, complete the deployment checklist below, run the tests, configure TLS, rotate secrets, restrict network access, and perform an independent security review. The initial implementation deliberately does **not** expose an unrestricted arbitrary-command endpoint. The terminal API is an explicit integration boundary to implement with a hardened PTY/session broker, per-user authorization, session recording, and SSH host-key verification.
+> This repository is a production-oriented foundation, not a security-audited turnkey remote-root system. Follow the hardening checklist and security design before exposing it broadly.
 
 ## Repository layout
 
-```text
-frontend/   Next.js dashboard
-backend/    Go API, worker, PostgreSQL persistence, agent enrollment/telemetry
-agent/      Linux server agent, outbound mTLS-ready HTTPS polling/reporting
-deploy/     Docker Compose and reverse-proxy examples
-docs/       Architecture, API, security and agent installation
-```
+| Path | Responsibility |
+|---|---|
+| `frontend/` | Next.js dashboard and browser terminal UI |
+| `backend/` | Go API, worker/process entry points, PostgreSQL migrations, agent enrollment, telemetry, operations, audit and SSH broker |
+| `agent/` | Go Linux agent, metrics collection, bounded report backlog and allowlisted operation runner |
+| `deploy/` | Docker Compose, Nginx and systemd deployment examples |
+| `docs/` | API, architecture and security documentation |
+
+## Requirements
+
+- Go 1.23+
+- Node.js 20+
+- PostgreSQL 16+
+- Docker Compose (optional for local PostgreSQL)
 
 ## Local development
 
-Requirements: Go 1.23+, Node.js 20+, PostgreSQL 16+, Docker (optional).
+1. Configure the backend environment:
 
-1. Copy `backend/.env.example` to `backend/.env`; set a long random `APP_SECRET`.
-2. Start PostgreSQL: `docker compose -f deploy/docker-compose.yml up -d postgres`.
-3. Apply schema: `cd backend && go run ./cmd/api migrate` (or start API with `AUTO_MIGRATE=true`).
-4. Start API: `cd backend && go run ./cmd/api`.
-5. Start frontend: `cd frontend && cp .env.example .env.local && npm install && npm run dev`.
-6. Build the agent: `cd agent && go build -o edgicode-agent ./cmd/agent`.
+   ```bash
+   cp backend/.env.example backend/.env
+   ```
 
-Default local API: `http://localhost:8080`; frontend: `http://localhost:3000`.
+   Set unique random values for `APP_SECRET` and `AGENT_TOKEN_PEPPER`. Configure a local PostgreSQL instance and SMTP credentials as needed.
+
+2. Start PostgreSQL:
+
+   ```bash
+   docker compose -f deploy/docker-compose.yml up -d postgres
+   ```
+
+3. Run database migrations and start the API:
+
+   ```bash
+   cd backend
+   go run ./cmd/api migrate
+   go run ./cmd/api
+   ```
+
+   The API listens on port 8080 by default. Alternatively, set `AUTO_MIGRATE=true` to apply migrations at startup.
+
+4. Start the dashboard in a separate terminal:
+
+   ```bash
+   cd frontend
+   cp .env.example .env.local
+   npm install
+   npm run dev
+   ```
+
+   The dashboard listens on port 3000. Its public API URL is configured with `NEXT_PUBLIC_API_URL`.
+
+5. Build the agent:
+
+   ```bash
+   cd agent
+   go build -o edgicode-agent ./cmd/agent
+   ```
+
+## Component validation
+
+Backend:
+
+```bash
+cd backend
+go test ./...
+go vet ./...
+go build ./cmd/api
+```
+
+Agent:
+
+```bash
+cd agent
+go test ./...
+go vet ./...
+go build ./cmd/agent
+```
+
+Frontend:
+
+```bash
+cd frontend
+npm ci
+npm run lint
+npm run build
+```
+
+The frontend `lint` script runs TypeScript type-checking (`tsc --noEmit`), not ESLint.
 
 ## Versioning
 
-Each component carries its own semantic version:
+Components have independent version sources:
 
-- Backend (API + worker): `backend/VERSION`. Docker builds read it and inject it with `-ldflags`
-  (optional `--build-arg COMMIT=... --build-arg BUILD_TIME=...`). It is logged at startup and
-  served at `GET /api/v1/version` and `GET /healthz`. Keep `backend/internal/version/version.go`
-  in sync; a unit test fails when they differ.
-- Agent: `Version` in `agent/cmd/agent/main.go` (overridable with `-ldflags "-X main.Version=..."`),
-  reported with every heartbeat.
+- Backend API/worker: `backend/VERSION`; `backend/internal/version/version.go` has a default value checked against that file by a unit test. Docker builds can inject version, commit and build time through linker flags.
+- Agent: `Version` in `agent/cmd/agent/main.go`, overridable with `-ldflags "-X main.Version=..."`.
 - Frontend: `version` in `frontend/package.json`.
+
+Keep these component versions independent unless a coordinated release explicitly requires otherwise.
 
 ## Agent enrollment
 
-1. Sign in to the dashboard and create an enrollment token through the API (endpoint described in `docs/API.md`).
-2. Install the agent on a server and provide `SERVER_API_URL`, `AGENT_TOKEN`, and a stable `SERVER_ID`.
-3. The agent initiates outbound HTTPS requests to the API. No inbound agent port is required.
-4. Revoke the enrollment token after use. Rotate agent credentials if a host is rebuilt or compromised.
+1. Sign in to the dashboard and create an enrollment token through the API.
+2. Install the agent and configure `SERVER_API_URL`, `AGENT_TOKEN` and a stable `SERVER_ID`.
+3. The agent initiates outbound HTTPS requests; no inbound agent port is required.
+4. Revoke bootstrap/enrollment credentials after use and rotate credentials if a host is rebuilt or compromised.
 
-Example:
+The exact API payloads and current bootstrap limitations are documented in [docs/API.md](docs/API.md). The initial enrollment flow is transitional; do not treat it as the final production credential lifecycle without implementing the distinct per-agent credential or mTLS design.
 
-```bash
-sudo install -m 0755 edgicode-agent /usr/local/bin/edgicode-agent
-sudo install -d -m 0700 /etc/edgicode-agent
-sudo install -m 0600 agent.env /etc/edgicode-agent/agent.env
-sudo cp deploy/systemd/edgicode-agent.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now edgicode-agent
-```
+## Domains and deployment
 
-## DNS and deployment
+| Hostname | Component |
+|---|---|
+| `server-admin.edgicode.com` | Dashboard |
+| `server-api.edgicode.com` | API |
 
-- `server-admin.edgicode.com` -> frontend deployment.
-- `server-api.edgicode.com` -> Go API deployment.
-- Use HTTPS only. Configure your reverse proxy to forward `/api` and WebSocket upgrades as documented in `deploy/nginx/server-api.conf`.
-- Do not expose PostgreSQL, Redis, Docker socket, or agent control ports publicly.
-- For a public deployment, use a managed secret store and managed PostgreSQL with encrypted backups.
+The Compose file in `deploy/docker-compose.yml` starts PostgreSQL and the API; it does not provision the frontend or a production-grade high-availability stack. The API port is bound to loopback for reverse-proxy access. Configure TLS at the ingress using the supplied Nginx example as a starting point.
 
-## Production checklist
+Never expose PostgreSQL, Redis, Docker socket, or agent control interfaces publicly. Use managed secrets and encrypted database backups in production.
 
-- [ ] Configure Edgicode SSO/OIDC. The included development auth middleware is not a replacement for SSO.
-- [ ] Add MFA and enforce short-lived sessions.
-- [ ] Configure TLS certificates and HSTS at the ingress.
-- [ ] Use a managed secrets store; never commit `.env` files or private keys.
-- [ ] Use per-agent credentials, rotate/revoke them, and bind agents to registered server records.
-- [ ] Implement agent mTLS (client certificates) before broad deployment.
-- [ ] Implement SSH host-key pinning and key storage in a KMS/secrets manager.
-- [ ] Implement terminal PTY broker with command/session authorization, audit recording, idle timeout and output limits.
-- [ ] Add rate limiting, request size limits, CSRF protection where cookie auth is used, and brute-force controls.
-- [ ] Add RBAC enforcement on every server-scoped operation.
-- [ ] Add immutable audit log export and alerting.
-- [ ] Review file manager path traversal, symlink handling, upload limits and permissions.
-- [ ] Run SAST, dependency scanning, fuzzing and external penetration testing.
-- [ ] Test recovery from database/agent/API outages.
+## Security boundaries and known limitations
 
-## Security model
+- The browser must never receive SSH credentials, agent tokens, API secrets or private keys.
+- Agent operations are named and allowlisted; do not add a generic arbitrary shell-command endpoint.
+- SSH host keys must be explicitly pinned. Connections must fail closed on unknown or changed host keys.
+- The API's initial user authentication is a development foundation. The API reference explicitly states that end-user Edgicode SSO/OIDC and server-scoped RBAC are not yet implemented. Place the console behind an authenticated identity-aware proxy until those controls are complete.
+- The initial enrollment-token-as-agent-credential behavior is transitional. Use unique per-agent credentials or mTLS with revocation for production.
+- A terminal is a privileged interactive shell. Keep PTY brokering, authorization, session limits and auditing in the API/SSH broker; never route terminal commands through telemetry.
+- File operations must enforce canonical-path allowlists and symlink checks in the agent, not just the browser.
+- Validate authorization and ownership on every server-scoped backend operation.
+- The provided Compose and Nginx files are deployment examples, not proof of a hardened production environment.
 
-The API never asks an agent to run arbitrary shell commands in this starter. The agent reports metrics and host facts and supports a narrow health response. SSH is kept as a separately configured administrative channel. Do not add a generic `exec(command)` handler without a privileged-access design review.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/SECURITY.md](docs/SECURITY.md), [docs/API.md](docs/API.md) and [SECURITY.md](SECURITY.md).
+
+## Documentation
+
+- [API reference](docs/API.md)
+- [Architecture](docs/ARCHITECTURE.md)
+- [Security design and hardening](docs/SECURITY.md)
+- [CI and release guidance](docs/ci-cd.md)
+- [Contributing](CONTRIBUTING.md)
+- [Security reporting](SECURITY.md)
+- [Changelog](CHANGELOG.md)
