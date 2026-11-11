@@ -1,0 +1,41 @@
+name: Feature request
+description: Propose an improvement to server administration.
+title: "[Feature]: "
+labels:
+  - enhancement
+body:
+  - type: input
+    id: component
+    attributes:
+      label: Component
+      placeholder: frontend, backend, agent, SSH, file manager
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: Compatibility and operational impact
+      description: Include API changes, agent protocol/minimum version, permissions, migrations and rollout implications.
+    validations:
+      required: false
+  - type: checkboxes
+    id: confirmation
+    attributes:
+      label: Confirmation
+      options:
+        - label: I checked for duplicate requests.
+          required: true
+        - label: I have not included credentials or personal data.
+          required: true
