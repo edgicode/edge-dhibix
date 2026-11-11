@@ -3,7 +3,7 @@ module github.com/edgicode/server-admin/backend
 go 1.23
 
 require (
-	github.com/coder/websocket v1.8.12
+	github.com/coder/websocket v1.8.15
 	github.com/go-chi/chi/v5 v5.2.1
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.7.2
