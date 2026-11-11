@@ -1,0 +1,51 @@
+name: Bug report
+description: Report a reproducible issue in Edgicode Server Admin.
+title: "[Bug]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not include credentials, agent tokens, SSH keys, terminal output containing secrets, personal data or production database dumps. Report security vulnerabilities privately using SECURITY.md.
+  - type: input
+    id: component
+    attributes:
+      label: Component
+      placeholder: frontend, backend, agent, SSH, file manager
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Commit or component version
+    validations:
+      required: false
+  - type: textarea
+    id: summary
+    attributes:
+      label: Expected and actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Sanitized logs and diagnostics
+      description: Redact all credentials, tokens, hostnames and user data as appropriate.
+    validations:
+      required: false
+  - type: checkboxes
+    id: confirmation
+    attributes:
+      label: Confirmation
+      options:
+        - label: I removed secrets and personal data.
+          required: true
+        - label: This is not a security vulnerability report.
+          required: true
