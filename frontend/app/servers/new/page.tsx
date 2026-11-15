@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Shell } from "../../../components/shell";
-import { API_URL } from "../../../lib/api";
+import { api } from "../../../lib/api";
 
 export default function NewServer() {
   const [name, setName] = useState("");
@@ -19,13 +19,10 @@ export default function NewServer() {
     setBusy(true);
     setError("");
     try {
-      const r = await fetch(`${API_URL}/api/v1/servers`, {
+      const data = await api<{ id: string }>("/servers", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name, kind, host, os }),
       });
-      const data = await r.json();
-      if (!r.ok) throw new Error(data.error || "Unable to create server");
       router.push(`/servers/${data.id}/settings/server`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Request failed");

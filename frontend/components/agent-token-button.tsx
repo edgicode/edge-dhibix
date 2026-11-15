@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Key, Copy, Check, AlertTriangle, X } from "lucide-react";
-import { API_URL } from "../lib/api";
+import { api, API_URL } from "../lib/api";
 
 export function AgentTokenButton({ serverId, serverName }: { serverId: string; serverName: string }) {
   const [open, setOpen] = useState(false);
@@ -24,14 +24,10 @@ export function AgentTokenButton({ serverId, serverName }: { serverId: string; s
     setCopiedSnippet(false);
 
     try {
-      const res = await fetch(`${API_URL}/api/v1/servers/${serverId}/enrollment-tokens`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to generate enrollment token");
-      }
+      const data = await api<{ token: string; warning?: string }>(
+        `/servers/${serverId}/enrollment-tokens`,
+        { method: "POST" }
+      );
       setToken(data.token);
       setOpen(true);
     } catch (err) {
