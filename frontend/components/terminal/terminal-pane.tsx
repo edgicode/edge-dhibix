@@ -1,6 +1,7 @@
 "use client";
 
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { Check, Copy, TextSelect, X } from "lucide-react";
 import type { Terminal } from "@xterm/xterm";
 import type { FitAddon } from "@xterm/addon-fit";
 import { issueTerminalTicket, terminalWsUrl } from "../../lib/api";
@@ -8,6 +9,7 @@ import { TERMINAL_THEMES, type TerminalThemeName } from "./themes";
 
 export type ConnState = "connecting" | "connected" | "reconnecting" | "disconnected";
 export type ReadyInfo = { session_id:string; user:string; host:string; port:number };
+export type TextScope = "visible" | "all";
 
 export type TerminalPaneHandle = {
   disconnect():void;
@@ -17,9 +19,12 @@ export type TerminalPaneHandle = {
   focus():void;
   fit():void;
   copySelection():Promise<boolean>;
+  copyVisible():Promise<boolean>;
   pasteFromClipboard():Promise<boolean>;
   selectAll():void;
+  clearSelection():void;
   hasSelection():boolean;
+  getText(scope?:TextScope):string;
 };
 
 type Props = {
@@ -33,11 +38,36 @@ type Props = {
   onError(message:string):void;
   onSelectionChange?(hasSelection:boolean):void;
   onCopied?():void;
+  onOpenCopyModal?(initialScope?:TextScope):void;
 };
 
 const MAX_AUTO_RETRIES = 3;
 
-async function writeClipboardText(text:string):Promise<boolean> {
+function isCoarsePointer():boolean {
+  return typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)").matches;
+}
+
+function readTerminalText(t:Terminal, scope:TextScope):string {
+  const buf = t.buffer.active;
+  const start = scope === "visible" ? buf.viewportY : 0;
+  const end = scope === "visible" ? Math.min(buf.length, buf.viewportY + t.rows) : buf.length;
+  const lines:string[] = [];
+  for (let i = start; i < end; i++) {
+    const line = buf.getLine(i);
+    if (!line) continue;
+    const next = i + 1 < end ? buf.getLine(i + 1) : undefined;
+    const text = line.translateToString(!next?.isWrapped);
+    if (i > start && line.isWrapped && lines.length > 0) {
+      lines[lines.length - 1] += text;
+    } else {
+      lines.push(text);
+    }
+  }
+  while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
+  return lines.join("\n");
+}
+
+export async function writeClipboardText(text:string):Promise<boolean> {
   if (!text) return false;
   if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
     try {
@@ -48,14 +78,26 @@ async function writeClipboardText(text:string):Promise<boolean> {
     }
   }
   if (typeof document === "undefined") return false;
+  const prevActive = document.activeElement as HTMLElement | null;
   const ta = document.createElement("textarea");
   ta.value = text;
   ta.setAttribute("readonly", "");
   ta.style.position = "fixed";
-  ta.style.top = "-9999px";
-  ta.style.left = "-9999px";
+  ta.style.top = "0";
+  ta.style.left = "0";
+  ta.style.width = "2em";
+  ta.style.height = "2em";
+  ta.style.padding = "0";
+  ta.style.border = "0";
+  ta.style.outline = "0";
+  ta.style.boxShadow = "none";
+  ta.style.background = "transparent";
+  ta.style.opacity = "0";
+  ta.style.fontSize = "16px";
   document.body.appendChild(ta);
+  ta.focus({ preventScroll: true });
   ta.select();
+  ta.setSelectionRange(0, text.length);
   let ok = false;
   try {
     ok = document.execCommand("copy");
@@ -63,6 +105,9 @@ async function writeClipboardText(text:string):Promise<boolean> {
     ok = false;
   } finally {
     document.body.removeChild(ta);
+    if (prevActive && typeof prevActive.focus === "function" && prevActive !== document.body) {
+      try { prevActive.focus({ preventScroll: true }); } catch { /* ignore */ }
+    }
   }
   return ok;
 }
@@ -72,7 +117,7 @@ async function writeClipboardText(text:string):Promise<boolean> {
  * xterm touches window/canvas, so it is imported dynamically after mount.
  */
 export const TerminalPane = forwardRef<TerminalPaneHandle, Props>(function TerminalPane(
-  { serverId, active, fontSize, theme, onState, onReady, onError, onSelectionChange, onCopied }, ref,
+  { serverId, active, fontSize, theme, onState, onReady, onError, onSelectionChange, onCopied, onOpenCopyModal }, ref,
 ) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
@@ -83,10 +128,31 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, Props>(function Termi
   const manualClose = useRef(false);
   const retries = useRef(0);
   const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const cb = useRef({ onState, onReady, onError, onSelectionChange, onCopied });
-  cb.current = { onState, onReady, onError, onSelectionChange, onCopied };
+  const selCopyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cb = useRef({ onState, onReady, onError, onSelectionChange, onCopied, onOpenCopyModal });
+  cb.current = { onState, onReady, onError, onSelectionChange, onCopied, onOpenCopyModal };
   const encoder = useRef(new TextEncoder());
   const [menu, setMenu] = useState<null | { x:number; y:number; hasSel:boolean }>(null);
+  const [hasSel, setHasSel] = useState(false);
+  const [selCopied, setSelCopied] = useState(false);
+
+  const flashSelCopied = useCallback(() => {
+    setSelCopied(true);
+    if (selCopyTimer.current) clearTimeout(selCopyTimer.current);
+    selCopyTimer.current = setTimeout(() => setSelCopied(false), 1800);
+  }, []);
+
+  useEffect(() => () => {
+    if (selCopyTimer.current) clearTimeout(selCopyTimer.current);
+  }, []);
+
+  const syncSelection = useCallback(() => {
+    const sel = !!termRef.current?.hasSelection();
+    setHasSel(sel);
+    cb.current.onSelectionChange?.(sel);
+    setMenu((m) => (m ? { ...m, hasSel: sel } : null));
+    return sel;
+  }, []);
 
   const sendResize = useCallback(() => {
     const t = termRef.current, ws = wsRef.current;
@@ -104,10 +170,44 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, Props>(function Termi
     const text = t.getSelection();
     if (!text) return false;
     const ok = await writeClipboardText(text);
-    t.focus();
-    if (ok) cb.current.onCopied?.();
+    if (!isCoarsePointer()) t.focus();
+    if (ok) {
+      flashSelCopied();
+      cb.current.onCopied?.();
+    } else {
+      cb.current.onOpenCopyModal?.("all");
+    }
+    return ok;
+  }, [flashSelCopied]);
+
+  const copyVisible = useCallback(async () => {
+    const t = termRef.current;
+    if (!t) return false;
+    const text = readTerminalText(t, "visible");
+    if (!text) return false;
+    const ok = await writeClipboardText(text);
+    if (!isCoarsePointer()) t.focus();
+    if (ok) {
+      cb.current.onCopied?.();
+    } else {
+      cb.current.onOpenCopyModal?.("visible");
+    }
     return ok;
   }, []);
+
+  const selectAll = useCallback(() => {
+    const t = termRef.current;
+    if (!t) return;
+    t.selectAll();
+    syncSelection();
+  }, [syncSelection]);
+
+  const clearSelection = useCallback(() => {
+    const t = termRef.current;
+    if (!t) return;
+    t.clearSelection();
+    syncSelection();
+  }, [syncSelection]);
 
   const pasteFromClipboard = useCallback(async () => {
     const t = termRef.current;
@@ -193,24 +293,27 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, Props>(function Termi
     focus() { termRef.current?.focus(); },
     fit,
     copySelection,
+    copyVisible,
     pasteFromClipboard,
-    selectAll() { termRef.current?.selectAll(); termRef.current?.focus(); },
+    selectAll,
+    clearSelection,
     hasSelection() { return !!termRef.current?.hasSelection(); },
-  }), [disconnect, connect, fit, copySelection, pasteFromClipboard]);
+    getText(scope:TextScope = "all") { return termRef.current ? readTerminalText(termRef.current, scope) : ""; },
+  }), [disconnect, connect, fit, copySelection, copyVisible, pasteFromClipboard, selectAll, clearSelection]);
 
-  // Close context menu when clicking outside or pressing Escape.
+  // Close context menu when tapping/clicking outside or pressing Escape.
   useEffect(() => {
     if (!menu) return;
-    const onDown = (e:MouseEvent) => {
+    const onDown = (e:PointerEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenu(null);
     };
-    const onKey = (e:KeyboardEvent) => { if (e.key === "Escape") { setMenu(null); termRef.current?.focus(); } };
+    const onKey = (e:KeyboardEvent) => { if (e.key === "Escape") { setMenu(null); if (!isCoarsePointer()) termRef.current?.focus(); } };
     const onBlur = () => setMenu(null);
-    window.addEventListener("mousedown", onDown, true);
+    window.addEventListener("pointerdown", onDown, true);
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("blur", onBlur);
     return () => {
-      window.removeEventListener("mousedown", onDown, true);
+      window.removeEventListener("pointerdown", onDown, true);
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("blur", onBlur);
     };
@@ -282,7 +385,7 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, Props>(function Termi
       });
 
       t.onSelectionChange(() => {
-        cb.current.onSelectionChange?.(t.hasSelection());
+        syncSelection();
       });
       t.onData((d) => { const ws = wsRef.current; if (ws?.readyState === WebSocket.OPEN) ws.send(encoder.current.encode(d)); });
       t.onBinary((d) => {
@@ -315,8 +418,8 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, Props>(function Termi
     if (e.shiftKey || !wrapRef.current) return;
     e.preventDefault();
     const rect = wrapRef.current.getBoundingClientRect();
-    const x = Math.max(8, Math.min(e.clientX - rect.left, Math.max(8, rect.width - 196)));
-    const y = Math.max(8, Math.min(e.clientY - rect.top, Math.max(8, rect.height - 176)));
+    const x = Math.max(8, Math.min(e.clientX - rect.left, Math.max(8, rect.width - 224)));
+    const y = Math.max(8, Math.min(e.clientY - rect.top, Math.max(8, rect.height - 260)));
     setMenu({ x, y, hasSel: !!termRef.current?.hasSelection() });
   };
 
@@ -332,6 +435,38 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, Props>(function Termi
         className="xterm-host"
         aria-label="Terminal"
       />
+      {hasSel && !menu && (
+        <div className="term-sel-bar" role="region" aria-label="Selection actions">
+          <button
+            type="button"
+            className="btn touch"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => void copySelection()}
+          >
+            {selCopied ? <Check size={14} /> : <Copy size={14} />}
+            <span>{selCopied ? "Copied" : "Copy"}</span>
+          </button>
+          <button
+            type="button"
+            className="btn secondary touch"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => cb.current.onOpenCopyModal?.("all")}
+          >
+            <TextSelect size={14} />
+            <span>Select text</span>
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="Clear selection"
+            title="Clear selection"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={clearSelection}
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
       {menu && (
         <div
           ref={menuRef}
@@ -343,13 +478,30 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, Props>(function Termi
           <button
             type="button"
             role="menuitem"
-            className="term-context-item"
+            className={`term-context-item${menu.hasSel ? " primary" : ""}`}
             disabled={!menu.hasSel}
             onClick={() => { setMenu(null); void copySelection(); }}
           >
             <span>Copy</span>
             <span className="muted">Ctrl+C</span>
           </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="term-context-item"
+            onClick={() => { setMenu(null); void copyVisible(); }}
+          >
+            <span>Copy Visible Screen</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="term-context-item"
+            onClick={() => { setMenu(null); cb.current.onOpenCopyModal?.("all"); }}
+          >
+            <span>Select &amp; Copy Text…</span>
+          </button>
+          <div className="term-context-sep" />
           <button
             type="button"
             role="menuitem"
@@ -363,16 +515,26 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, Props>(function Termi
             type="button"
             role="menuitem"
             className="term-context-item"
-            onClick={() => { setMenu(null); termRef.current?.selectAll(); termRef.current?.focus(); }}
+            onClick={() => selectAll()}
           >
             <span>Select All</span>
           </button>
+          {menu.hasSel && (
+            <button
+              type="button"
+              role="menuitem"
+              className="term-context-item"
+              onClick={() => { setMenu(null); clearSelection(); }}
+            >
+              <span>Clear Selection</span>
+            </button>
+          )}
           <div className="term-context-sep" />
           <button
             type="button"
             role="menuitem"
             className="term-context-item"
-            onClick={() => { setMenu(null); termRef.current?.clear(); termRef.current?.focus(); }}
+            onClick={() => { setMenu(null); termRef.current?.clear(); if (!isCoarsePointer()) termRef.current?.focus(); }}
           >
             <span>Clear Scrollback</span>
           </button>
