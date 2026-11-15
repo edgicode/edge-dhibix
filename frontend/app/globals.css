@@ -787,7 +787,13 @@ html,body { max-width:100%; overflow-x:hidden; }
 .term-font { font-size:12px; align-self:center; min-width:36px; text-align:center; }
 .term-theme { width:auto; min-height:36px; padding:6px 10px; }
 .term-screen-wrap { position:relative; height:min(60vh,560px); min-height:300px; padding:8px; }
+.term-screen-wrap .xterm-pane-wrap { position:relative; width:100%; height:100%; }
 .term-screen-wrap .xterm-host { width:100%; height:100%; }
+.term-context-menu { position:absolute; z-index:40; min-width:184px; background:#141414; border:1px solid #333333; border-radius:8px; padding:5px; box-shadow:0 12px 30px rgba(0,0,0,0.65); display:flex; flex-direction:column; gap:2px; }
+.term-context-item { display:flex; align-items:center; justify-content:space-between; gap:16px; width:100%; padding:7px 10px; border:0; border-radius:6px; background:transparent; color:var(--text); font-size:13px; text-align:left; cursor:pointer; }
+.term-context-item:hover:not(:disabled) { background:#242424; }
+.term-context-item:disabled { opacity:.45; cursor:not-allowed; }
+.term-context-sep { height:1px; background:var(--line); margin:3px 4px; }
 .term-placeholder { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; text-align:center; padding:20px; font-size:13px; }
 .term-quickkeys { display:none; gap:6px; padding:8px; border-top:1px solid var(--line); overflow-x:auto; }
 .term-quickkeys .btn { padding:6px 12px; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Plus, X, Power, RotateCcw, Eraser, Settings, Minus, ShieldAlert, Server as ServerIcon, KeyRound } from "lucide-react";
+import { Plus, X, Power, RotateCcw, Eraser, Settings, Minus, ShieldAlert, Server as ServerIcon, KeyRound, Copy, Check, ClipboardPaste } from "lucide-react";
 import { getTerminalStatus, listTerminalSessions, terminateSession, statusInfo, formatBytes, type TerminalStatus, type TerminalSession } from "../../lib/api";
 import { TerminalPane, type TerminalPaneHandle, type ConnState, type ReadyInfo } from "./terminal-pane";
 import { SSHSettingsDialog, HostKeyDialog } from "./ssh-settings";
@@ -32,6 +32,9 @@ export function TerminalWorkspace({ serverId }: { serverId:string }) {
   const [fontSize, setFontSize] = useState(14);
   const [theme, setTheme] = useState<TerminalThemeName>("dark");
   const [ctrlArmed, setCtrlArmed] = useState(false);
+  const [hasSelection, setHasSelection] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [dialog, setDialog] = useState<null | { kind:"ssh" } | { kind:"hostkey"; reason?:string }>(null);
   const [sessions, setSessions] = useState<TerminalSession[]>([]);
   const panes = useRef(new Map<number, TerminalPaneHandle>());
@@ -73,6 +76,15 @@ export function TerminalWorkspace({ serverId }: { serverId:string }) {
 
   const active = tabs.find((t) => t.key === activeKey) ?? null;
   const pane = activeKey != null ? panes.current.get(activeKey) : undefined;
+  const markCopied = useCallback(() => {
+    setCopied(true);
+    if (copyTimer.current) clearTimeout(copyTimer.current);
+    copyTimer.current = setTimeout(() => setCopied(false), 1800);
+  }, []);
+  useEffect(() => () => { if (copyTimer.current) clearTimeout(copyTimer.current); }, []);
+  useEffect(() => {
+    setHasSelection(activeKey != null ? !!panes.current.get(activeKey)?.hasSelection() : false);
+  }, [activeKey]);
 
   const quickKey = (k:(typeof QUICK_KEYS)[number]) => {
     if (k.ctrl) { setCtrlArmed((v) => !v); pane?.focus(); return; }
@@ -149,6 +161,28 @@ export function TerminalWorkspace({ serverId }: { serverId:string }) {
             {active?.detail && <span className="muted term-detail">{active.detail}</span>}
           </div>
           <div className="terminal-actions">
+            <button
+              type="button"
+              className="btn secondary touch"
+              disabled={!active || (!hasSelection && !copied)}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => void pane?.copySelection()}
+              title="Copy selected text (Ctrl+C / Ctrl+Shift+C)"
+            >
+              {copied ? <Check size={15} /> : <Copy size={15} />}
+              <span>{copied ? "Copied" : "Copy"}</span>
+            </button>
+            <button
+              type="button"
+              className="btn secondary touch"
+              disabled={!active || active.state !== "connected"}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => void pane?.pasteFromClipboard()}
+              title="Paste from clipboard (Ctrl+Shift+V)"
+            >
+              <ClipboardPaste size={15} />
+              <span>Paste</span>
+            </button>
             <button type="button" className="btn secondary touch" disabled={!active || active.state === "disconnected"} onClick={() => pane?.disconnect()} title="Disconnect"><Power size={15} /></button>
             <button type="button" className="btn secondary touch" disabled={!active || !ready} onClick={() => pane?.reconnect()} title="Reconnect"><RotateCcw size={15} /></button>
             <button type="button" className="btn secondary touch" disabled={!active} onClick={() => pane?.clear()} title="Clear scrollback"><Eraser size={15} /></button>
@@ -181,6 +215,8 @@ export function TerminalWorkspace({ serverId }: { serverId:string }) {
                 patchTab(t.key, { detail:m });
                 if (/host key/i.test(m)) setDialog({ kind:"hostkey", reason:m });
               }}
+              onSelectionChange={(sel) => { if (t.key === activeKey) setHasSelection(sel); }}
+              onCopied={markCopied}
             />
           ))}
         </div>
