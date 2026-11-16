@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"io/fs"
 	"syscall"
 )
@@ -12,4 +13,8 @@ func fileOwner(fi fs.FileInfo) (int, int, bool) {
 		return int(st.Uid), int(st.Gid), true
 	}
 	return -1, -1, false
+}
+
+func isReadOnlyFSError(err error) bool {
+	return errors.Is(err, syscall.EROFS)
 }

@@ -153,13 +153,14 @@ Wants=network-online.target
 [Service]
 Type=simple
 EnvironmentFile=/etc/edgicode-agent/agent.env
+Environment=PRIVILEGED_HELPER=systemd-run
 ExecStart=/usr/local/bin/edgicode-agent
 Restart=always
 RestartSec=5
 User=root
 NoNewPrivileges=true
 ProtectSystem=strict
-ProtectHome=read-only
+ProtectHome=false
 PrivateTmp=true
 ProtectKernelTunables=true
 ProtectKernelModules=true
@@ -168,8 +169,8 @@ RestrictSUIDSGID=true
 LockPersonality=true
 MemoryDenyWriteExecute=true
 RestrictRealtime=true
-CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_SYS_ADMIN
-ReadWritePaths=/var/lib/edgicode-agent
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_SYS_ADMIN CAP_KILL
+ReadWritePaths=/var/lib/edgicode-agent -/srv -/var/www -/opt -/home
 
 [Install]
 WantedBy=multi-user.target

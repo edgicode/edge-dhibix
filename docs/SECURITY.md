@@ -28,5 +28,5 @@ A browser terminal is a privileged interactive shell. Implement a separate sessi
 - `/` in the file manager is the real Linux filesystem root. The agent enumerates it on the server; nothing is hardcoded.
 - `FILE_ROOTS` is the allow-list of folders that can be opened, read and modified (default `/srv,/var/www,/opt,/home,/etc,/var/log,/tmp`). It is never used as the current directory.
 - `/` and the parents of allowed roots (for example `/var`) can be browsed read-only. Entries outside the allow-list are shown locked and can't be opened.
-- `FILE_READONLY_ROOTS` (default `/etc,/var/log`) can be read but every write, rename, delete, chmod, chown, upload, copy destination, archive destination and extract destination is refused there. Set it to `none` to allow writes.
+- `FILE_READONLY_ROOTS` (default `/etc,/var/log`) can be read but every write, rename, delete, chmod, chown, upload, copy destination, archive destination and extract destination is refused there. Set it to `none` to allow writes (and extend `ReadWritePaths=` in a `edgicode-agent.service` systemd drop-in if using `ProtectSystem=strict`).
 - Every path is canonicalised with symlink resolution before the allow-list check, `..` is rejected, and `/proc`, `/sys`, `/dev` and credential files stay blocked. These checks run in the agent, not the browser.

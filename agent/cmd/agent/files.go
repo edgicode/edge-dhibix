@@ -336,6 +336,8 @@ func friendlyFSError(err error) error {
 		return errors.New("permission denied")
 	case errors.Is(err, fs.ErrExist):
 		return errors.New("a file or directory with that name already exists")
+	case isReadOnlyFSError(err):
+		return errors.New("read-only file system (if this folder is in FILE_ROOTS, check ReadWritePaths and ProtectHome in edgicode-agent.service)")
 	}
 	return msg
 }

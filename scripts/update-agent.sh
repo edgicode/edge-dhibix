@@ -96,6 +96,51 @@ curl -fSL \
   -H "Accept: application/octet-stream" \
   "${ASSET_API_URL}" -o "${TMP_DIR}/${BINARY_NAME}"
 
+UNIT_FILE="/etc/systemd/system/edgicode-agent.service"
+UNIT_UPDATED=0
+sync_systemd_unit() {
+  [ -f "${UNIT_FILE}" ] || return 0
+  local changed
+  changed="$(python3 - "${UNIT_FILE}" << 'PY'
+import pathlib, sys
+
+path = pathlib.Path(sys.argv[1])
+orig = path.read_text()
+lines = orig.splitlines()
+out = []
+has_priv_env = any(l.strip().startswith("Environment=PRIVILEGED_HELPER=") for l in lines)
+
+for l in lines:
+    s = l.strip()
+    if s == "ProtectHome=read-only":
+        out.append("ProtectHome=false")
+    elif s == "ReadWritePaths=/var/lib/edgicode-agent":
+        out.append("ReadWritePaths=/var/lib/edgicode-agent -/srv -/var/www -/opt -/home")
+    elif s == "CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_SYS_ADMIN":
+        out.append("CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_SYS_ADMIN CAP_KILL")
+    else:
+        out.append(l)
+    if not has_priv_env and s == "EnvironmentFile=/etc/edgicode-agent/agent.env":
+        out.append("Environment=PRIVILEGED_HELPER=systemd-run")
+        has_priv_env = True
+
+new = "\n".join(out) + ("\n" if orig.endswith("\n") else "")
+if new != orig:
+    path.write_text(new)
+    print("1")
+else:
+    print("0")
+PY
+)"
+  if [ "${changed}" = "1" ]; then
+    echo "[+] Updated ${UNIT_FILE} (writable file manager roots and helper settings); reloading systemd..."
+    systemctl daemon-reload
+    UNIT_UPDATED=1
+  fi
+}
+
+sync_systemd_unit
+
 # 7. Verify Checksum
 if [ -n "${CHECKSUM_API_URL}" ]; then
   echo "[+] Verifying SHA256 checksum..."
@@ -118,6 +163,19 @@ if [ -n "${CHECKSUM_API_URL}" ]; then
   # Check if current installed binary is already identical
   CURRENT_SUM="$(sha256sum "${INSTALL_BIN}" | awk '{print $1}')"
   if [ "${CURRENT_SUM}" = "${ACTUAL_SUM}" ]; then
+    if [ "${UNIT_UPDATED}" -eq 1 ]; then
+      echo "[+] Binary is already up to date (${TAG_NAME}); restarting edgicode-agent for systemd unit changes..."
+      systemctl restart edgicode-agent
+      sleep 3
+      if systemctl is-active --quiet edgicode-agent; then
+        echo "[✓] Systemd unit updated and edgicode-agent restarted (${TAG_NAME})."
+        systemctl status edgicode-agent --no-pager | head -n 10
+        exit 0
+      fi
+      echo "[-] Failed to restart edgicode-agent after unit update." >&2
+      journalctl -u edgicode-agent -n 15 --no-pager >&2
+      exit 1
+    fi
     echo "[✓] Server is already running this exact binary version (${TAG_NAME}). No update needed."
     exit 0
   fi

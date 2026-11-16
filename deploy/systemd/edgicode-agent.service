@@ -18,7 +18,9 @@ RestartSec=5
 User=root
 NoNewPrivileges=true
 ProtectSystem=strict
-ProtectHome=read-only
+# ProtectHome=read-only would mount /home read-only even when /home is in
+# ReadWritePaths; ProtectSystem=strict still keeps /root read-only.
+ProtectHome=false
 PrivateTmp=true
 ProtectKernelTunables=true
 ProtectKernelModules=true
@@ -30,7 +32,11 @@ RestrictRealtime=true
 # CAP_KILL lets the agent stop its own transient units on cancellation;
 # systemd-run talks to PID 1 over /run/systemd/private, which stays reachable.
 CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_SYS_ADMIN CAP_KILL
-ReadWritePaths=/var/lib/edgicode-agent
+# /var/lib/edgicode-agent stores agent state; the remaining paths match the
+# writable default FILE_ROOTS (prefix '-' ignores directories absent on a host).
+# Add a systemd drop-in override if configuring custom writable FILE_ROOTS or
+# FILE_READONLY_ROOTS=none.
+ReadWritePaths=/var/lib/edgicode-agent -/srv -/var/www -/opt -/home
 
 [Install]
 WantedBy=multi-user.target
