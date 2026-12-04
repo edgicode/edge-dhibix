@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log"
 	"net"
@@ -187,4 +188,104 @@ func (a *API) agentCredential(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, c)
+}
+
+const oneTimeEnrollmentTTL = 15 * time.Minute
+
+// createOneTimeEnrollmentToken issues a 15-minute single-use enrollment token
+// that an agent exchanges once at POST /api/v1/agent/enroll for a per-device credential.
+func (a *API) createOneTimeEnrollmentToken(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if _, err := uuid.Parse(id); err != nil {
+		writeError(w, http.StatusNotFound, "server not found")
+		return
+	}
+	rawToken := "ec_ott_" + uuid.NewString() + "." + uuid.NewString()
+	now := time.Now().UTC()
+	expiresAt := now.Add(oneTimeEnrollmentTTL)
+	err := a.store.CreateOneTimeEnrollmentToken(r.Context(), uuid.NewString(), id, a.hashToken(rawToken), expiresAt, now)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "server not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "database error")
+		return
+	}
+	a.audit(r, "enrollment_token.issued", id, map[string]any{"expires_at": expiresAt})
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"server_id":  id,
+		"token":      rawToken,
+		"expires_at": expiresAt.Format(time.RFC3339),
+		"warning":    "Copy this one-time token now. It expires in 15 minutes and is valid for a single enrollment.",
+	})
+}
+
+// enrollAgentOneTime exchanges a 15-minute single-use enrollment token and host
+// facts for a freshly minted per-device agent credential.
+func (a *API) enrollAgentOneTime(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Token        string   `json:"token"`
+		Hostname     string   `json:"hostname"`
+		OS           string   `json:"os"`
+		Arch         string   `json:"arch"`
+		MachineID    string   `json:"machine_id"`
+		MACAddresses []string `json:"mac_addresses"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request")
+		return
+	}
+	rawToken := strings.TrimSpace(in.Token)
+	if rawToken == "" {
+		writeError(w, http.StatusUnauthorized, "invalid enrollment token")
+		return
+	}
+	client := clientKey(r)
+	if a.authFailLimit != nil {
+		if ok, wait := a.authFailLimit.Allow(client); !ok {
+			tooMany(w, wait, "too many failed enrollment attempts")
+			return
+		}
+	}
+
+	newAgentToken := uuid.NewString() + "." + uuid.NewString()
+	now := time.Now().UTC()
+	serverID, err := a.store.ConsumeOneTimeEnrollmentToken(r.Context(), a.hashToken(rawToken), a.hashToken(newAgentToken), now)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusUnauthorized, "enrollment token invalid or expired")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "enrollment failed")
+		return
+	}
+	if a.authFailLimit != nil {
+		a.authFailLimit.Refund(client)
+	}
+
+	_, err = a.db.ExecContext(r.Context(), `
+		UPDATE servers
+		SET hostname = COALESCE(NULLIF($1,''), hostname),
+		    os = COALESCE(NULLIF($2,''), os),
+		    arch = COALESCE(NULLIF($3,''), arch),
+		    last_seen = $4
+		WHERE id = $5
+	`, strings.TrimSpace(in.Hostname), strings.TrimSpace(in.OS), strings.TrimSpace(in.Arch), now, serverID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "enrollment failed")
+		return
+	}
+
+	a.audit(r, "agent.enrolled", serverID, map[string]any{
+		"hostname":   strings.TrimSpace(in.Hostname),
+		"os":         strings.TrimSpace(in.OS),
+		"arch":       strings.TrimSpace(in.Arch),
+		"machine_id": strings.TrimSpace(in.MachineID),
+	})
+	writeJSON(w, http.StatusOK, map[string]string{
+		"status":      "enrolled",
+		"server_id":   serverID,
+		"agent_token": newAgentToken,
+	})
 }

@@ -1,16 +1,16 @@
 package main
 
-// agent.update: self-update to a published release.
+// agent.update: cryptographically verified self-update.
 //
-// The API names a release tag, an allowlisted asset and the SHA-256 from the
-// release's checksums.txt. The agent downloads the asset from its own API
-// (authenticated with its agent credential, never from a URL it was given),
-// verifies the digest, stages it next to the current binary, keeps a backup
-// and swaps it in through the privileged helper. The restart runs in a
-// transient unit that restores the backup if the new agent does not stay up.
+// Preferred workflow accepts an Ed25519-signed manifest (inline JSON or HTTPS
+// manifest_url), verifies the signature against the embedded/configured public
+// key before trusting metadata, downloads the binary via HTTPS with io.LimitReader
+// bounded to manifest.size, verifies SHA-256 and ELF format on Linux, and
+// atomically replaces the running executable (0755, fsync, os.Rename).
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -23,8 +23,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
+
+	"github.com/edgicode/server-admin/agent/internal/updater"
 )
 
 const maxAgentBinary = 128 << 20
@@ -37,9 +40,14 @@ var (
 )
 
 type agentUpdateParams struct {
-	Version string `json:"version"`
-	Asset   string `json:"asset"`
-	SHA256  string `json:"sha256"`
+	Version     string          `json:"version"`
+	Asset       string          `json:"asset"`
+	SHA256      string          `json:"sha256"`
+	Manifest    json.RawMessage `json:"manifest,omitempty"`
+	ManifestURL string          `json:"manifest_url,omitempty"`
+	BinaryURL   string          `json:"binary_url,omitempty"`
+	Size        int64           `json:"size,omitempty"`
+	Signature   string          `json:"signature,omitempty"`
 }
 
 func init() { handlers["agent.update"] = runAgentUpdate }
@@ -106,7 +114,111 @@ func downloadRelease(ctx context.Context, cfg Config, p agentUpdateParams, progr
 	if got := hex.EncodeToString(h.Sum(nil)); got != p.SHA256 {
 		return nil, fmt.Errorf("checksum mismatch: expected %s, got %s", p.SHA256, got)
 	}
+	if runtime.GOOS == "linux" {
+		if err := updater.VerifyELF(buf); err != nil {
+			return nil, err
+		}
+	}
 	return buf, nil
+}
+
+func resolveRawManifest(ctx context.Context, p agentUpdateParams, ucfg updater.Config) ([]byte, bool, error) {
+	if urlStr := strings.TrimSpace(p.ManifestURL); urlStr != "" {
+		raw, err := updater.FetchManifest(ctx, urlStr, ucfg)
+		return raw, true, err
+	}
+	if trimmed := strings.TrimSpace(string(p.Manifest)); trimmed != "" && trimmed != "null" {
+		return p.Manifest, true, nil
+	}
+	if strings.TrimSpace(p.Signature) != "" || strings.TrimSpace(p.BinaryURL) != "" {
+		raw, err := json.Marshal(updater.Manifest{
+			Version:   strings.TrimSpace(p.Version),
+			BinaryURL: strings.TrimSpace(p.BinaryURL),
+			SHA256:    strings.ToLower(strings.TrimSpace(p.SHA256)),
+			Size:      p.Size,
+			Signature: strings.TrimSpace(p.Signature),
+		})
+		return raw, true, err
+	}
+	return nil, false, nil
+}
+
+func runSignedUpdate(
+	ctx context.Context,
+	p agentUpdateParams,
+	pub ed25519.PublicKey,
+	targetBin string,
+	ucfg updater.Config,
+	progress progressFn,
+) (updater.Manifest, bool, error) {
+	rawManifest, _, err := resolveRawManifest(ctx, p, ucfg)
+	if err != nil {
+		return updater.Manifest{}, false, err
+	}
+	if len(pub) == 0 {
+		pub, err = updater.PublicKeyFromEnv()
+		if err != nil {
+			return updater.Manifest{}, false, err
+		}
+	}
+	progress(10, "verifying Ed25519 manifest signature")
+	m, err := updater.VerifyManifest(rawManifest, pub)
+	if err != nil {
+		return updater.Manifest{}, false, err
+	}
+	progress(25, "downloading verified release "+m.Version)
+	payload, err := updater.DownloadAndVerify(ctx, m, ucfg)
+	if err != nil {
+		return updater.Manifest{}, false, err
+	}
+	progress(75, "atomically replacing binary")
+	if err := updater.AtomicReplace(targetBin, payload); err != nil {
+		if errors.Is(err, os.ErrPermission) && privilegedAvailable() {
+			if pErr := installViaPrivilegedHelper(ctx, targetBin, payload); pErr != nil {
+				return updater.Manifest{}, false, pErr
+			}
+			return m, true, nil
+		}
+		return updater.Manifest{}, false, err
+	}
+	return m, false, nil
+}
+
+func installViaPrivilegedHelper(ctx context.Context, bin string, data []byte) error {
+	staged, backup := bin+".new", bin+".bak"
+	if err := privWriteFile(ctx, staged, data); err != nil {
+		return fmt.Errorf("staging binary failed: %v", err)
+	}
+	if _, err := runPriv(ctx, "chmod", "0755", staged); err != nil {
+		_, _ = runPriv(ctx, "rm", "-f", staged)
+		return fmt.Errorf("chmod failed: %v", err)
+	}
+	if _, err := runPriv(ctx, "cp", "-f", "--preserve=mode", bin, backup); err != nil {
+		_, _ = runPriv(ctx, "rm", "-f", staged)
+		return fmt.Errorf("backup failed: %v", err)
+	}
+	if _, err := runPriv(ctx, "mv", "-f", staged, bin); err != nil {
+		_, _ = runPriv(ctx, "rm", "-f", staged)
+		return fmt.Errorf("install failed: %v", err)
+	}
+	return nil
+}
+
+func scheduleRestart(bin string, usedPrivHelper bool) {
+	go func() {
+		time.Sleep(3 * time.Second)
+		bctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		if usedPrivHelper && privilegedAvailable() {
+			backup := bin + ".bak"
+			script := fmt.Sprintf(`systemctl restart edgicode-agent; sleep 15; `+
+				`if systemctl is-active --quiet edgicode-agent; then rm -f '%[2]s'; `+
+				`else cp -f '%[2]s' '%[1]s'; systemctl restart edgicode-agent; fi`, bin, backup)
+			_, _ = runPriv(bctx, "sh", "-c", script)
+			return
+		}
+		_, _ = updater.RestartService(bctx, updater.DefaultSystemdService)
+	}()
 }
 
 func runAgentUpdate(ctx context.Context, cfg Config, params json.RawMessage, progress progressFn) (opResult, error) {
@@ -114,17 +226,7 @@ func runAgentUpdate(ctx context.Context, cfg Config, params json.RawMessage, pro
 	if err := decodeAdmin(params, &p); err != nil {
 		return opResult{}, err
 	}
-	p, err := validateAgentUpdateParams(p)
-	if err != nil {
-		return opResult{}, err
-	}
-	if !privilegedAvailable() {
-		_, reason := privilegedMode()
-		return opResult{}, fmt.Errorf("self-update needs the privileged helper: %s", reason)
-	}
-	if _, err := exec.LookPath("systemctl"); err != nil {
-		return opResult{}, errors.New("systemctl is not available; update the agent with scripts/update-agent.sh")
-	}
+
 	bin, err := os.Executable()
 	if err != nil {
 		return opResult{}, fmt.Errorf("cannot locate the agent binary: %v", err)
@@ -135,43 +237,57 @@ func runAgentUpdate(ctx context.Context, cfg Config, params json.RawMessage, pro
 	if !agentSafePath.MatchString(bin) {
 		return opResult{}, fmt.Errorf("refusing to update unusual binary path %q", bin)
 	}
-	staged, backup := bin+".new", bin+".bak"
+
+	if _, hasManifest, mErr := resolveRawManifest(ctx, p, updater.Config{}); mErr != nil {
+		return opResult{}, mErr
+	} else if hasManifest {
+		m, usedPriv, err := runSignedUpdate(ctx, p, nil, bin, updater.Config{TargetPath: bin}, progress)
+		if err != nil {
+			return opResult{}, err
+		}
+		scheduleRestart(bin, usedPriv)
+		progress(95, "restart scheduled")
+		return opResult{
+			Output: fmt.Sprintf("agent %s verified and installed (sha256 %s…); restarting from %s", m.Version, m.SHA256[:12], Version),
+			Result: map[string]any{
+				"previous_version": Version,
+				"version":          m.Version,
+				"binary_url":       m.BinaryURL,
+				"sha256":           m.SHA256,
+				"size":             m.Size,
+				"binary":           bin,
+				"restarting":       true,
+			},
+		}, nil
+	}
+
+	p, err = validateAgentUpdateParams(p)
+	if err != nil {
+		return opResult{}, err
+	}
+	if _, err := exec.LookPath("systemctl"); err != nil && !privilegedAvailable() {
+		return opResult{}, errors.New("systemctl is not available; update the agent with scripts/update-agent.sh")
+	}
 
 	progress(5, "downloading "+p.Version)
 	data, err := downloadRelease(ctx, cfg, p, progress)
 	if err != nil {
 		return opResult{}, err
 	}
-	progress(60, "checksum verified; staging binary")
-	if err := privWriteFile(ctx, staged, data); err != nil {
-		return opResult{}, fmt.Errorf("staging binary failed: %v", err)
-	}
-	if _, err := runPriv(ctx, "chmod", "0755", staged); err != nil {
-		_, _ = runPriv(ctx, "rm", "-f", staged)
-		return opResult{}, fmt.Errorf("chmod failed: %v", err)
-	}
-	progress(75, "backing up current binary")
-	if _, err := runPriv(ctx, "cp", "-f", "--preserve=mode", bin, backup); err != nil {
-		_, _ = runPriv(ctx, "rm", "-f", staged)
-		return opResult{}, fmt.Errorf("backup failed: %v", err)
-	}
-	progress(85, "installing new binary")
-	if _, err := runPriv(ctx, "mv", "-f", staged, bin); err != nil {
-		_, _ = runPriv(ctx, "rm", "-f", staged)
-		return opResult{}, fmt.Errorf("install failed: %v", err)
+	progress(60, "checksum and ELF verified; installing binary")
+	usedPriv := false
+	if err := updater.AtomicReplace(bin, data); err != nil {
+		if errors.Is(err, os.ErrPermission) && privilegedAvailable() {
+			if pErr := installViaPrivilegedHelper(ctx, bin, data); pErr != nil {
+				return opResult{}, pErr
+			}
+			usedPriv = true
+		} else {
+			return opResult{}, fmt.Errorf("atomic install failed: %v", err)
+		}
 	}
 
-	// Restart after the result is reported. The watchdog runs in its own
-	// transient unit so it survives the agent stopping, and restores the
-	// backup if the new agent is not active 15 seconds later.
-	script := fmt.Sprintf(`sleep 3; systemctl restart edgicode-agent; sleep 15; `+
-		`if systemctl is-active --quiet edgicode-agent; then rm -f '%[2]s'; `+
-		`else cp -f '%[2]s' '%[1]s'; systemctl restart edgicode-agent; fi`, bin, backup)
-	go func() {
-		bctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		_, _ = runPriv(bctx, "sh", "-c", script)
-	}()
+	scheduleRestart(bin, usedPriv)
 	progress(95, "restart scheduled")
 	return opResult{
 		Output: fmt.Sprintf("agent %s installed (sha256 %s…); restarting from %s", p.Version, p.SHA256[:12], Version),

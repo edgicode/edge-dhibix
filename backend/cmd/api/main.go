@@ -262,6 +262,7 @@ func (a *API) routes() http.Handler {
 		r.With(timeout).Get("/version", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, version.Get()) })
 		// Agent routes: authenticated per request by the server's agent credential.
 		r.With(timeout).Post("/agents/enroll", a.enrollAgent)
+		r.With(timeout).Post("/agent/enroll", a.enrollAgentOneTime)
 		r.With(timeout).Post("/agents/heartbeat", a.heartbeat)
 		// Operations channel. Poll may long-poll up to maxLongPoll seconds.
 		r.With(middleware.Timeout(time.Duration(maxLongPoll+5)*time.Second)).Post("/agents/operations/poll", a.agentPoll)
@@ -302,6 +303,7 @@ func (a *API) routes() http.Handler {
 			r.Post("/servers", a.createServer)
 			r.Get("/servers/{id}", a.getServer)
 			r.Post("/servers/{id}/enrollment-tokens", a.createEnrollmentToken)
+			r.Post("/servers/{id}/one-time-tokens", a.createOneTimeEnrollmentToken)
 			r.Get("/servers/{id}/agent-token", a.agentCredential)
 			r.Delete("/servers/{id}/agent-token", a.revokeAgentToken)
 			r.Get("/servers/{id}/metrics/latest", a.latestMetrics)

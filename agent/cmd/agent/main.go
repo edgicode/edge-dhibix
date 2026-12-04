@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"log"
@@ -16,11 +17,17 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/edgicode/server-admin/agent/internal/buffer"
+	"github.com/edgicode/server-admin/agent/internal/enrollment"
+	"github.com/edgicode/server-admin/agent/internal/identity"
 	"github.com/edgicode/server-admin/agent/internal/metrics"
 )
 
 // Version is overridable at build time with -ldflags "-X main.Version=...".
-var Version = "0.5.3"
+var Version = "0.6.0"
+
+// VersionCode is the monotonic integer build number incremented on each release.
+const VersionCode = 2
 
 // SchemaVersion of the structured telemetry payload understood by the API.
 const SchemaVersion = 2
@@ -28,12 +35,15 @@ const SchemaVersion = 2
 type Config struct {
 	API, Token, ServerID string
 	ProcRoot, HostRoot   string
+	IdentityFile         string
+	SpillFile            string
+	SpillMaxBytes        int64
 	Interval             time.Duration
-	// BacklogSize bounds how many undelivered reports are kept for replay.
+	// BacklogSize bounds how many active records stay in memory before spilling.
 	BacklogSize int
 }
 
-// flushPerTick bounds how many backlogged reports are replayed per interval,
+// flushPerTick bounds how many backlogged records are replayed per interval,
 // staying well inside the API's per-server ingestion rate limit.
 const flushPerTick = 30
 
@@ -43,6 +53,7 @@ const flushPerTick = 30
 type Report struct {
 	SchemaVersion int       `json:"schema_version"`
 	AgentVersion  string    `json:"agent_version"`
+	VersionCode   int       `json:"version_code"`
 	ServerID      string    `json:"server_id"`
 	Hostname      string    `json:"hostname"`
 	OS            string    `json:"os"`
@@ -64,13 +75,16 @@ func loadConfig() Config {
 		apiURL = "https://server-api.edgicode.com"
 	}
 	cfg := Config{
-		API:         strings.TrimRight(apiURL, "/"),
-		Token:       os.Getenv("AGENT_TOKEN"),
-		ServerID:    os.Getenv("SERVER_ID"),
-		ProcRoot:    os.Getenv("HOST_PROC"),
-		HostRoot:    os.Getenv("HOST_ROOT"),
-		Interval:    15 * time.Second,
-		BacklogSize: 240,
+		API:           strings.TrimRight(apiURL, "/"),
+		Token:         os.Getenv("AGENT_TOKEN"),
+		ServerID:      os.Getenv("SERVER_ID"),
+		ProcRoot:      os.Getenv("HOST_PROC"),
+		HostRoot:      os.Getenv("HOST_ROOT"),
+		IdentityFile:  identity.DefaultPath(),
+		SpillFile:     buffer.DefaultSpillFile(),
+		SpillMaxBytes: buffer.DefaultMaxDiskBytes,
+		Interval:      15 * time.Second,
+		BacklogSize:   240,
 	}
 	if v := os.Getenv("REPORT_INTERVAL"); v != "" {
 		if d, e := time.ParseDuration(v); e == nil && d >= 5*time.Second {
@@ -86,33 +100,102 @@ func loadConfig() Config {
 			log.Printf("ignoring BACKLOG_SIZE=%q (1-10000)", v)
 		}
 	}
+	if v := os.Getenv("SPILL_MAX_BYTES"); v != "" {
+		if n, e := strconv.ParseInt(v, 10, 64); e == nil && n >= 1<<20 && n <= 100<<20 {
+			cfg.SpillMaxBytes = n
+		} else {
+			log.Printf("ignoring SPILL_MAX_BYTES=%q (1 MiB - 100 MiB)", v)
+		}
+	}
 	return cfg
 }
 
-func main() {
-	cfg := loadConfig()
-	if cfg.Token == "" || cfg.ServerID == "" {
-		log.Fatal("AGENT_TOKEN and SERVER_ID are required")
+func runEnroll(ctx context.Context, cfg Config, oneTimeToken string) error {
+	facts := enrollment.CollectHostFacts()
+	client := &http.Client{Timeout: 15 * time.Second}
+	creds, err := enrollment.Enroll(ctx, client, cfg.API, oneTimeToken, facts)
+	if err != nil {
+		return err
 	}
-	if !strings.HasPrefix(cfg.API, "https://") && !strings.HasPrefix(cfg.API, "http://localhost") && !strings.HasPrefix(cfg.API, "http://127.0.0.1") {
-		log.Printf("WARNING: SERVER_API_URL %s is not HTTPS; the agent token will travel unencrypted", cfg.API)
+	if err := identity.Save(cfg.IdentityFile, creds); err != nil {
+		return fmt.Errorf("persist identity credentials: %w", err)
 	}
+	log.Printf("enrollment succeeded for server %s; identity saved to %s (0600)", creds.ServerID, cfg.IdentityFile)
+	return nil
+}
 
-	log.Printf("edgicode-agent %s starting for server %s", Version, cfg.ServerID)
-	log.Printf("reporting to %s every %v", cfg.API, cfg.Interval)
+func main() {
+	enrollToken := flag.String("enroll", "", "exchange a one-time enrollment token for device credentials")
+	identityFlag := flag.String("identity-file", "", "override identity credential file path (default "+identity.DefaultIdentityPath+")")
+	spillFlag := flag.String("spill-file", "", "override telemetry disk spill file path (default "+buffer.DefaultSpillPath+")")
+	flag.Parse()
+
+	cfg := loadConfig()
+	if v := strings.TrimSpace(*identityFlag); v != "" {
+		cfg.IdentityFile = v
+	}
+	if v := strings.TrimSpace(*spillFlag); v != "" {
+		cfg.SpillFile = v
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	if tok := strings.TrimSpace(*enrollToken); tok != "" {
+		if err := runEnroll(ctx, cfg, tok); err != nil {
+			log.Fatalf("enrollment failed: %v", err)
+		}
+		return
+	}
+
+	creds, err := identity.Resolve(cfg.IdentityFile, cfg.ServerID, cfg.Token, cfg.API)
+	if err != nil {
+		log.Fatalf("agent credentials unavailable (pass -enroll <token> or set AGENT_TOKEN and SERVER_ID): %v", err)
+	}
+	cfg.ServerID = creds.ServerID
+	cfg.Token = creds.AgentToken
+	if os.Getenv("SERVER_API_URL") == "" && creds.APIURL != "" {
+		cfg.API = creds.APIURL
+	}
+
+	if !strings.HasPrefix(cfg.API, "https://") && !strings.HasPrefix(cfg.API, "http://localhost") && !strings.HasPrefix(cfg.API, "http://127.0.0.1") {
+		log.Printf("WARNING: SERVER_API_URL %s is not HTTPS; the agent token will travel unencrypted", cfg.API)
+	}
+
+	spillBuf, err := buffer.New(buffer.Config{
+		SpillPath:      cfg.SpillFile,
+		MemoryCapacity: cfg.BacklogSize,
+		MaxDiskBytes:   cfg.SpillMaxBytes,
+	})
+	if err != nil {
+		log.Fatalf("cannot initialize spill buffer (%s): %v", cfg.SpillFile, err)
+	}
+
+	log.Printf("edgicode-agent %s (build %d) starting for server %s", Version, VersionCode, cfg.ServerID)
+	log.Printf("reporting to %s every %v", cfg.API, cfg.Interval)
+
 	// Start the operations channel (file manager, jobs) alongside telemetry.
-	opsRunner := newRunner(cfg)
+	opsRunner := newRunnerWithSpill(cfg, spillBuf)
 	go opsRunner.Run(ctx)
 
 	col := metrics.NewCollector(cfg.ProcRoot, cfg.HostRoot)
 	client := &http.Client{Timeout: 10 * time.Second}
 
-	backlog := NewBacklog(cfg.BacklogSize)
+	backlog := NewBacklogWithSpill(spillBuf)
 	deliver := func(r Report) error { return send(ctx, client, cfg, r) }
+	deliverOp := func(id string, payload json.RawMessage) error {
+		return opsRunner.DeliverQueuedReport(ctx, id, payload)
+	}
+
+	if recovered := backlog.Len(); recovered > 0 {
+		log.Printf("recovered %d queued record(s) from %s; replaying before fresh telemetry", recovered, cfg.SpillFile)
+		sent, err := backlog.FlushAll(deliver, deliverOp, flushPerTick)
+		if err != nil {
+			log.Printf("recovery replay paused (%d queued remaining): %v", backlog.Len(), err)
+		} else if sent > 0 && logAt("info") {
+			log.Printf("replayed %d recovered record(s)", sent)
+		}
+	}
 
 	tick := func() {
 		r := buildReport(cfg.ServerID, col.Collect())
@@ -121,10 +204,10 @@ func main() {
 				log.Printf("collection warning: %s", e)
 			}
 		}
-		// Reports are always delivered oldest-first so the API sees samples in
-		// chronological order; the new sample joins the end of the backlog.
+		// Records are always delivered oldest-first (disk spill before memory) so
+		// telemetry and operation reports stay in chronological FIFO order.
 		backlog.Push(r)
-		sent, err := backlog.Flush(deliver, flushPerTick)
+		sent, err := backlog.FlushAll(deliver, deliverOp, flushPerTick)
 		if err != nil {
 			log.Printf("report failed (%d queued, %d dropped): %v", backlog.Len(), backlog.Dropped, err)
 		} else if sent > 1 && logAt("info") {
@@ -138,7 +221,13 @@ func main() {
 	for {
 		select {
 		case <-ctx.Done():
-			log.Printf("shutting down")
+			log.Printf("shutting down cleanly")
+			opsRunner.Wait(2 * time.Second)
+			if err := backlog.Close(); err != nil {
+				log.Printf("warning: flushing queue to disk failed: %v", err)
+			} else if n := backlog.Len(); n > 0 {
+				log.Printf("flushed %d queued record(s) to %s", n, cfg.SpillFile)
+			}
 			return
 		case <-ticker.C:
 			tick()
@@ -155,6 +244,7 @@ func buildReport(id string, s metrics.Snapshot) Report {
 	r := Report{
 		SchemaVersion: SchemaVersion,
 		AgentVersion:  Version,
+		VersionCode:   VersionCode,
 		ServerID:      id,
 		Hostname:      s.System.Hostname,
 		OS:            s.System.OS,

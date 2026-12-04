@@ -36,7 +36,7 @@ CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_SYS_ADMIN CAP_KILL
 # writable default FILE_ROOTS (prefix '-' ignores directories absent on a host).
 # Add a systemd drop-in override if configuring custom writable FILE_ROOTS or
 # FILE_READONLY_ROOTS=none.
-ReadWritePaths=/var/lib/edgicode-agent -/srv -/var/www -/opt -/home
+ReadWritePaths=/var/lib/server-admin /var/lib/edgicode-agent -/srv -/var/www -/opt -/home
 
 [Install]
 WantedBy=multi-user.target

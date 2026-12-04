@@ -23,6 +23,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/edgicode/server-admin/agent/internal/buffer"
 )
 
 // ProtocolVersion of the operations channel spoken by this agent.
@@ -56,6 +58,7 @@ type hostFacts struct {
 type capabilities struct {
 	ProtocolVersion  int       `json:"protocol_version"`
 	AgentVersion     string    `json:"agent_version"`
+	AgentVersionCode int       `json:"agent_version_code"`
 	Operations       []string  `json:"operations"`
 	RunningAsRoot    bool      `json:"running_as_root"`
 	PrivilegedHelper bool      `json:"privileged_helper"`
@@ -136,6 +139,8 @@ const maxConcurrent = 4
 type runner struct {
 	cfg    Config
 	client *http.Client
+	spill  *buffer.SpillBuffer
+	wg     sync.WaitGroup
 
 	mu sync.Mutex
 	// held maps operation IDs to their cancel func while executing or
@@ -151,12 +156,31 @@ func newRunner(cfg Config) *runner {
 	return &runner{cfg: cfg, client: &http.Client{Timeout: 40 * time.Second}, held: map[string]context.CancelFunc{}}
 }
 
+func newRunnerWithSpill(cfg Config, spill *buffer.SpillBuffer) *runner {
+	r := newRunner(cfg)
+	r.spill = spill
+	return r
+}
+
+// Wait waits up to timeout for running operation goroutines to finish or spill.
+func (r *runner) Wait(timeout time.Duration) {
+	done := make(chan struct{})
+	go func() {
+		r.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(timeout):
+	}
+}
+
 func (r *runner) capabilities() capabilities {
 	r.capsMu.Lock()
 	defer r.capsMu.Unlock()
 	if r.capsAt.IsZero() || time.Since(r.capsAt) > 10*time.Minute {
 		r.caps = capabilities{
-			ProtocolVersion: ProtocolVersion, AgentVersion: Version, Operations: supportedOperations(),
+			ProtocolVersion: ProtocolVersion, AgentVersion: Version, AgentVersionCode: VersionCode, Operations: supportedOperations(),
 			RunningAsRoot: os.Geteuid() == 0, PrivilegedHelper: privilegedAvailable(), MaxConcurrent: maxConcurrent,
 			Host: detectHost(r.cfg), DetectedAt: time.Now().UTC(),
 		}
@@ -293,7 +317,9 @@ func (r *runner) start(parent context.Context, a assignment) {
 	r.held[a.ID] = cancel
 	r.mu.Unlock()
 
+	r.wg.Add(1)
 	go func() {
+		defer r.wg.Done()
 		defer func() {
 			cancel()
 			r.mu.Lock()
@@ -345,13 +371,41 @@ func (r *runner) execute(ctx context.Context, a assignment) (final opReport) {
 	return rep
 }
 
-// report sends a best-effort progress update and honours cancellation.
+func (r *runner) enqueueReport(id string, rep opReport) {
+	if r.spill == nil {
+		return
+	}
+	b, err := json.Marshal(rep)
+	if err != nil {
+		return
+	}
+	if err := r.spill.Push(buffer.Record{
+		Kind:      buffer.KindOpReport,
+		TargetID:  id,
+		Payload:   b,
+		CreatedAt: time.Now().UTC(),
+	}); err != nil {
+		log.Printf("operation %s: spill report failed: %v", id, err)
+	}
+}
+
+// DeliverQueuedReport replays a persisted operation progress/final report.
+func (r *runner) DeliverQueuedReport(ctx context.Context, targetID string, payload json.RawMessage) error {
+	c, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	return r.post(c, "/api/v1/agents/operations/"+targetID+"/report", json.RawMessage(payload), nil)
+}
+
+// report sends a progress update, spilling to disk on transient delivery failure.
 func (r *runner) report(ctx context.Context, id string, rep opReport) {
 	c, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	var out reportResponse
 	if err := r.post(c, "/api/v1/agents/operations/"+id+"/report", rep, &out); err != nil {
 		log.Printf("operation %s: progress report failed: %v", id, err)
+		if !isPermanent(err) {
+			r.enqueueReport(id, rep)
+		}
 		return
 	}
 	if out.CancelRequested {
@@ -364,7 +418,7 @@ func (r *runner) report(ctx context.Context, id string, rep opReport) {
 }
 
 // deliver retries the final report until accepted, rejected permanently,
-// or the agent shuts down.
+// or spills to disk on shutdown/outage so completion state is never lost.
 func (r *runner) deliver(ctx context.Context, id string, rep opReport) {
 	backoff := time.Second
 	for attempt := 0; attempt < 12; attempt++ {
@@ -381,6 +435,7 @@ func (r *runner) deliver(ctx context.Context, id string, rep opReport) {
 		}
 		log.Printf("operation %s: final report failed (retrying): %v", id, err)
 		if ctx.Err() != nil {
+			r.enqueueReport(id, rep)
 			return
 		}
 		sleep(ctx, backoff)
@@ -388,6 +443,7 @@ func (r *runner) deliver(ctx context.Context, id string, rep opReport) {
 			backoff *= 2
 		}
 	}
+	r.enqueueReport(id, rep)
 }
 
 func intp(n int) *int { return &n }
@@ -436,6 +492,7 @@ func runPing(ctx context.Context, cfg Config, params json.RawMessage, _ progress
 	now := time.Now().UTC()
 	res := map[string]any{
 		"agent_version":        Version,
+		"agent_version_code":   VersionCode,
 		"protocol_version":     ProtocolVersion,
 		"agent_time":           now,
 		"agent_uptime_seconds": int64(time.Since(startedAt) / time.Second),

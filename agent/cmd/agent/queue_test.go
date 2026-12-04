@@ -1,13 +1,17 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
+	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/edgicode/server-admin/agent/internal/buffer"
 )
 
-func rep(sec int) Report { return Report{CollectedAt: time.Unix(int64(sec), 0)} }
+func rep(sec int) Report { return Report{CollectedAt: time.Unix(int64(sec), 0).UTC()} }
 
 func TestBacklogReplaysInOrderAfterOutage(t *testing.T) {
 	b := NewBacklog(10)
@@ -80,5 +84,54 @@ func TestRetryableStatus(t *testing.T) {
 		if retryable(code) != want {
 			t.Errorf("%d: want retryable=%v", code, want)
 		}
+	}
+}
+
+func TestBacklogSpillRecoveryAndMixedOrder(t *testing.T) {
+	spillPath := filepath.Join(t.TempDir(), "telemetry.spill")
+	sb1, err := buffer.New(buffer.Config{SpillPath: spillPath, MemoryCapacity: 10, MaxDiskBytes: 1 << 20})
+	if err != nil {
+		t.Fatalf("buffer.New: %v", err)
+	}
+	b1 := NewBacklogWithSpill(sb1)
+	b1.Push(rep(10))
+	if err := sb1.Push(buffer.Record{
+		Kind:      buffer.KindOpReport,
+		TargetID:  "op-9",
+		Payload:   json.RawMessage(`{"status":"succeeded"}`),
+		CreatedAt: time.Unix(11, 0).UTC(),
+	}); err != nil {
+		t.Fatalf("push op report: %v", err)
+	}
+	if err := b1.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	sb2, err := buffer.New(buffer.Config{SpillPath: spillPath, MemoryCapacity: 10, MaxDiskBytes: 1 << 20})
+	if err != nil {
+		t.Fatalf("recover buffer.New: %v", err)
+	}
+	b2 := NewBacklogWithSpill(sb2)
+	if b2.Len() != 2 {
+		t.Fatalf("expected 2 recovered records, got %d", b2.Len())
+	}
+
+	var seq []string
+	n, err := b2.FlushAll(
+		func(r Report) error {
+			seq = append(seq, "telemetry")
+			return nil
+		},
+		func(id string, _ json.RawMessage) error {
+			seq = append(seq, "op:"+id)
+			return nil
+		},
+		0,
+	)
+	if err != nil || n != 2 || b2.Len() != 0 {
+		t.Fatalf("flush recovered: n=%d err=%v len=%d", n, err, b2.Len())
+	}
+	if len(seq) != 2 || seq[0] != "telemetry" || seq[1] != "op:op-9" {
+		t.Fatalf("unexpected FIFO order: %v", seq)
 	}
 }

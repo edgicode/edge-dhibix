@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"time"
 )
 
@@ -10,8 +12,7 @@ import (
 // replaces (and thereby invalidates) any previous one. It returns ErrNotFound
 // when the server does not exist.
 func (s *Store) SetAgentToken(ctx context.Context, serverID, hash string, now time.Time) error {
-	r, err := s.DB.ExecContext(ctx, `UPDATE servers SET agent_token_hash=$1, agent_token_created_at=$3, agent_token_revoked_at=NULL,
- status=CASE WHEN last_seen IS NULL THEN 'pending' ELSE status END WHERE id=$2`, hash, serverID, now)
+	r, err := s.DB.ExecContext(ctx, `UPDATE servers SET agent_token_hash=$1, agent_token_created_at=$3, agent_token_revoked_at=NULL, status=CASE WHEN last_seen IS NULL THEN 'pending' ELSE status END WHERE id=$2`, hash, serverID, now)
 	if err != nil {
 		return err
 	}
@@ -19,6 +20,67 @@ func (s *Store) SetAgentToken(ctx context.Context, serverID, hash string, now ti
 		return ErrNotFound
 	}
 	return nil
+}
+
+// CreateOneTimeEnrollmentToken stores a hashed single-use enrollment token with an expiry timestamp.
+func (s *Store) CreateOneTimeEnrollmentToken(ctx context.Context, id, serverID, tokenHash string, expiresAt, now time.Time) error {
+	var exists bool
+	if err := s.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM servers WHERE id=$1)`, serverID).Scan(&exists); err != nil {
+		return err
+	}
+	if !exists {
+		return ErrNotFound
+	}
+	_, err := s.DB.ExecContext(ctx, `
+		INSERT INTO agent_enrollment_tokens (id, server_id, token_hash, expires_at, created_at)
+		VALUES ($1, $2, $3, $4, $5)
+	`, id, serverID, tokenHash, expiresAt, now)
+	return err
+}
+
+// ConsumeOneTimeEnrollmentToken atomically redeems a single-use enrollment token,
+// returning the associated server ID and storing the hash of the freshly minted agent token.
+func (s *Store) ConsumeOneTimeEnrollmentToken(ctx context.Context, enrollmentTokenHash, newAgentTokenHash string, now time.Time) (string, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+
+	var serverID string
+	err = tx.QueryRowContext(ctx, `
+		UPDATE agent_enrollment_tokens
+		SET used_at = $2
+		WHERE token_hash = $1
+		  AND used_at IS NULL
+		  AND expires_at > $2
+		RETURNING server_id::text
+	`, enrollmentTokenHash, now).Scan(&serverID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", err
+	}
+
+	res, err := tx.ExecContext(ctx, `
+		UPDATE servers
+		SET agent_token_hash = $1,
+		    agent_token_created_at = $3,
+		    agent_token_revoked_at = NULL,
+		    status = CASE WHEN last_seen IS NULL THEN 'pending' ELSE status END
+		WHERE id = $2
+	`, newAgentTokenHash, serverID, now)
+	if err != nil {
+		return "", err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return "", ErrNotFound
+	}
+	if err := tx.Commit(); err != nil {
+		return "", err
+	}
+	return serverID, nil
 }
 
 // RevokeAgentToken removes the stored credential so the agent can no longer
