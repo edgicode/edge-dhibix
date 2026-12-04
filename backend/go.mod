@@ -1,4 +1,4 @@
-module github.com/edgicode/server-admin/backend
+module github.com/edgicode/edge-dhibix/backend
 
 go 1.26.0
 

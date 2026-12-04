@@ -19,14 +19,14 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
 
-	"github.com/edgicode/server-admin/backend/internal/auth"
-	"github.com/edgicode/server-admin/backend/internal/config"
-	"github.com/edgicode/server-admin/backend/internal/ratelimit"
-	"github.com/edgicode/server-admin/backend/internal/sshbroker"
-	"github.com/edgicode/server-admin/backend/internal/status"
-	"github.com/edgicode/server-admin/backend/internal/store"
-	"github.com/edgicode/server-admin/backend/internal/version"
-	"github.com/edgicode/server-admin/backend/migrations"
+	"github.com/edgicode/edge-dhibix/backend/internal/auth"
+	"github.com/edgicode/edge-dhibix/backend/internal/config"
+	"github.com/edgicode/edge-dhibix/backend/internal/ratelimit"
+	"github.com/edgicode/edge-dhibix/backend/internal/sshbroker"
+	"github.com/edgicode/edge-dhibix/backend/internal/status"
+	"github.com/edgicode/edge-dhibix/backend/internal/store"
+	"github.com/edgicode/edge-dhibix/backend/internal/version"
+	"github.com/edgicode/edge-dhibix/backend/migrations"
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
@@ -243,7 +243,7 @@ func main() {
 		addr = ":8080"
 	}
 	srv := &http.Server{Addr: addr, Handler: r, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
-	log.Printf("server-admin API %s listening on %s", version.String(), addr)
+	log.Printf("edge-dhibix API %s listening on %s", version.String(), addr)
 	log.Fatal(srv.ListenAndServe())
 }
 

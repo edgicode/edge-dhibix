@@ -3,13 +3,13 @@ services:
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_DB: serveradmin
-      POSTGRES_USER: serveradmin
+      POSTGRES_DB: dhibix
+      POSTGRES_USER: dhibix
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-this-password}
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U serveradmin -d serveradmin"]
+      test: ["CMD-SHELL", "pg_isready -U dhibix -d dhibix"]
       interval: 10s
       timeout: 5s
       retries: 5

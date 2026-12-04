@@ -1,6 +1,6 @@
-# Server Admin API
+# Edge Dhibix API
 
-Go API and backend processes for Edgicode Server Admin. The module uses Go 1.23 and PostgreSQL.
+Go API and backend processes for Edge Dhibix. The module uses Go 1.23 and PostgreSQL.
 
 ## Development
 

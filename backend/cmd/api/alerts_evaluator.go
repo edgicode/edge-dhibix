@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/edgicode/server-admin/backend/internal/store"
+	"github.com/edgicode/edge-dhibix/backend/internal/store"
 )
 
 const alertEvalInterval = 30 * time.Second

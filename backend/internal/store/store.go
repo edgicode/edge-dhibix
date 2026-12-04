@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/edgicode/server-admin/backend/internal/telemetry"
+	"github.com/edgicode/edge-dhibix/backend/internal/telemetry"
 )
 
 // Store wraps the database handle.

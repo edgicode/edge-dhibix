@@ -1,9 +1,9 @@
-# Edgicode Server Admin
+# Edge Dhibix
 
 Private monorepo for centralized infrastructure management across Edgicode-managed Linux servers.
 
-- **Dashboard:** `server-admin.edgicode.com` — Next.js App Router frontend.
-- **API:** `server-api.edgicode.com` — Go API with PostgreSQL persistence, inventory, telemetry, operations, audit and SSH terminal broker.
+- **Dashboard:** `dhibix.edgicode.com` — Next.js App Router frontend.
+- **API:** `dhibix-api.edgicode.com` — Go API with PostgreSQL persistence, inventory, telemetry, operations, audit and SSH terminal broker.
 - **Agent:** Go daemon installed on each managed Linux server. It initiates outbound API connections for telemetry and allowlisted operations.
 - **Connection model:** hybrid agent + SSH. The agent handles routine telemetry and explicitly allowlisted work; SSH is a separately configured break-glass and interactive administration channel.
 
@@ -124,8 +124,8 @@ The exact API payloads and current bootstrap limitations are documented in [docs
 
 | Hostname | Component |
 |---|---|
-| `server-admin.edgicode.com` | Dashboard |
-| `server-api.edgicode.com` | API |
+| `dhibix.edgicode.com` | Dashboard |
+| `dhibix-api.edgicode.com` | API |
 
 The Compose file in `deploy/docker-compose.yml` starts PostgreSQL and the API; it does not provision the frontend or a production-grade high-availability stack. The API port is bound to loopback for reverse-proxy access. Configure TLS at the ingress using the supplied Nginx example as a starting point.
 

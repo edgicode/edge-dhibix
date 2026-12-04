@@ -1,4 +1,4 @@
-name: Release Edgicode Agent
+name: Release Edge Dhibix Agent
 
 on:
   push:
@@ -78,5 +78,5 @@ jobs:
             dist/edgicode-agent-linux-amd64 \
             dist/edgicode-agent-linux-arm64 \
             dist/checksums.txt \
-            --title "Agent Release ${TAG}" \
+            --title "Edge Dhibix Agent Release ${TAG}" \
             --generate-notes

@@ -29,8 +29,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/edgicode/server-admin/backend/internal/mailer"
-	"github.com/edgicode/server-admin/backend/internal/store"
+	"github.com/edgicode/edge-dhibix/backend/internal/mailer"
+	"github.com/edgicode/edge-dhibix/backend/internal/store"
 )
 
 var (
@@ -210,7 +210,7 @@ func (a *API) testChannel(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "database error")
 		return
 	}
-	code, err := sendNotification(r.Context(), c, "Test notification", "This is a test message from Edgicode Server Admin.", "info")
+	code, err := sendNotification(r.Context(), c, "Test notification", "This is a test message from Edge Dhibix.", "info")
 	res := map[string]any{"ok": err == nil, "status_code": code}
 	if err != nil {
 		res["error"] = err.Error()
@@ -276,7 +276,7 @@ func sendEmail(ctx context.Context, c store.NotificationChannel, title, text str
 		override.Secure = v == "true" || v == "1" || v == "yes"
 	}
 	cfg := mailer.FromEnv().Merge(override)
-	return mailer.Send(ctx, cfg, mailer.ParseRecipients(cfgString(c.Config, "to")), "[Server Admin] "+title, text)
+	return mailer.Send(ctx, cfg, mailer.ParseRecipients(cfgString(c.Config, "to")), "[Edge Dhibix] "+title, text)
 }
 
 func redactIntegration(o store.ObservabilityIntegration) store.ObservabilityIntegration {

@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Edgicode Agent One-Line Installer
+# Edge Dhibix Agent One-Line Installer
 # Usage:
 #   curl -fsSL https://.../install-agent.sh | sudo \
 #     GITHUB_TOKEN="ghp_xxx" \
 #     SERVER_ID="srv_..." \
 #     AGENT_TOKEN="agt_..." \
-#     [SERVER_API_URL="https://server-api.edgicode.com"] \
+#     [SERVER_API_URL="https://dhibix-api.edgicode.com"] \
 #     bash
 # ==============================================================================
 set -euo pipefail
@@ -30,13 +30,13 @@ if [ "$MISSING" -ne 0 ]; then
   exit 1
 fi
 
-REPO="mood810/server-admin"
-SERVER_API_URL="${SERVER_API_URL:-https://server-api.edgicode.com}"
+REPO="mood810/edge-dhibix"
+SERVER_API_URL="${SERVER_API_URL:-https://dhibix-api.edgicode.com}"
 REPORT_INTERVAL="${REPORT_INTERVAL:-30s}"
 VERSION="${VERSION:-latest}"
 
 echo "============================================================"
-echo "          EDGICODE SERVER AGENT INSTALLATION                "
+echo "            EDGE DHIBIX AGENT INSTALLATION                  "
 echo "============================================================"
 echo "Target Server ID:   ${SERVER_ID}"
 echo "Server API URL:     ${SERVER_API_URL}"
@@ -128,6 +128,7 @@ fi
 
 # 7. Install binary and data directories
 echo "[+] Installing binary to /usr/local/bin/edgicode-agent..."
+install -d -m 0700 /var/lib/edge-dhibix
 install -d -m 0755 /var/lib/edgicode-agent
 install -m 0755 "${TMP_DIR}/${BINARY_NAME}" /usr/local/bin/edgicode-agent
 
@@ -146,7 +147,7 @@ chmod 0600 /etc/edgicode-agent/agent.env
 echo "[+] Writing systemd service /etc/systemd/system/edgicode-agent.service..."
 cat << 'EOF' > /etc/systemd/system/edgicode-agent.service
 [Unit]
-Description=Edgicode Server Admin Agent
+Description=Edge Dhibix Agent
 After=network-online.target
 Wants=network-online.target
 
@@ -170,7 +171,7 @@ LockPersonality=true
 MemoryDenyWriteExecute=true
 RestrictRealtime=true
 CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_SYS_ADMIN CAP_KILL
-ReadWritePaths=/var/lib/edgicode-agent -/srv -/var/www -/opt -/home
+ReadWritePaths=/var/lib/edge-dhibix /var/lib/edgicode-agent -/srv -/var/www -/opt -/home
 
 [Install]
 WantedBy=multi-user.target

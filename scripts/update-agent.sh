@@ -28,7 +28,7 @@ if [ -z "${GITHUB_TOKEN:-}" ]; then
   exit 1
 fi
 
-REPO="mood810/server-admin"
+REPO="mood810/edge-dhibix"
 VERSION="${VERSION:-latest}"
 INSTALL_BIN="/usr/local/bin/edgicode-agent"
 BACKUP_BIN="/usr/local/bin/edgicode-agent.bak"
@@ -114,8 +114,12 @@ for l in lines:
     s = l.strip()
     if s == "ProtectHome=read-only":
         out.append("ProtectHome=false")
-    elif s == "ReadWritePaths=/var/lib/edgicode-agent":
-        out.append("ReadWritePaths=/var/lib/edgicode-agent -/srv -/var/www -/opt -/home")
+    elif s.startswith("ReadWritePaths=") and "/var/lib/edge-dhibix" not in s:
+        rest = s.split("=", 1)[1].strip()
+        if rest == "/var/lib/edgicode-agent":
+            out.append("ReadWritePaths=/var/lib/edge-dhibix /var/lib/edgicode-agent -/srv -/var/www -/opt -/home")
+        else:
+            out.append(f"ReadWritePaths=/var/lib/edge-dhibix {rest}")
     elif s == "CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_SYS_ADMIN":
         out.append("CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_SYS_ADMIN CAP_KILL")
     else:
@@ -190,6 +194,7 @@ echo "[+] Installing updated binary to ${INSTALL_BIN}..."
 install -m 0755 "${TMP_DIR}/${BINARY_NAME}" "${INSTALL_BIN}"
 
 # 10. Restart service and test health
+install -d -m 0700 /var/lib/edge-dhibix
 echo "[+] Restarting edgicode-agent service..."
 systemctl restart edgicode-agent
 

@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/edgicode/server-admin/agent/internal/identity"
+	"github.com/edgicode/edge-dhibix/agent/internal/identity"
 )
 
 // HostFacts describes the hardware/system attributes sent during enrollment.

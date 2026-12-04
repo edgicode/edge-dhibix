@@ -21,7 +21,7 @@ import (
 
 const (
 	// DefaultSpillPath is the default location for offline telemetry/report spills.
-	DefaultSpillPath = "/var/lib/server-admin/telemetry.spill"
+	DefaultSpillPath = "/var/lib/edge-dhibix/telemetry.spill"
 	// DefaultMaxDiskBytes enforces a 64 MiB strict cap on the spill file.
 	DefaultMaxDiskBytes int64 = 64 << 20
 	// DefaultMemoryCapacity bounds active in-memory items before spilling.

@@ -14,8 +14,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/edgicode/server-admin/backend/internal/operations"
-	"github.com/edgicode/server-admin/backend/internal/store"
+	"github.com/edgicode/edge-dhibix/backend/internal/operations"
+	"github.com/edgicode/edge-dhibix/backend/internal/store"
 )
 
 func (a *API) restoreRoutes(r chi.Router) {

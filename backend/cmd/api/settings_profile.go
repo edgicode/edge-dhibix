@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/edgicode/server-admin/backend/internal/store"
+	"github.com/edgicode/edge-dhibix/backend/internal/store"
 )
 
 var (

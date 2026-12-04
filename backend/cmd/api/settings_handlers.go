@@ -26,7 +26,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
-	"github.com/edgicode/server-admin/backend/internal/store"
+	"github.com/edgicode/edge-dhibix/backend/internal/store"
 )
 
 var tagPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,31}$`)

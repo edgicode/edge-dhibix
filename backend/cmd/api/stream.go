@@ -10,9 +10,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/edgicode/server-admin/backend/internal/netaddr"
-	"github.com/edgicode/server-admin/backend/internal/status"
-	"github.com/edgicode/server-admin/backend/internal/store"
+	"github.com/edgicode/edge-dhibix/backend/internal/netaddr"
+	"github.com/edgicode/edge-dhibix/backend/internal/status"
+	"github.com/edgicode/edge-dhibix/backend/internal/store"
 )
 
 // hub fans out "new telemetry for server X" notifications to SSE subscribers.

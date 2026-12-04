@@ -14,9 +14,9 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
-	"github.com/edgicode/server-admin/backend/internal/config"
-	"github.com/edgicode/server-admin/backend/internal/store"
-	"github.com/edgicode/server-admin/backend/internal/version"
+	"github.com/edgicode/edge-dhibix/backend/internal/config"
+	"github.com/edgicode/edge-dhibix/backend/internal/store"
+	"github.com/edgicode/edge-dhibix/backend/internal/version"
 )
 
 func main() {
@@ -36,7 +36,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	s := &store.Store{DB: db}
-	log.Printf("server-admin worker %s started (interval %v)", version.String(), cfg.MaintenanceInterval)
+	log.Printf("edge-dhibix worker %s started (interval %v)", version.String(), cfg.MaintenanceInterval)
 	t := time.NewTicker(cfg.MaintenanceInterval)
 	defer t.Stop()
 	for {

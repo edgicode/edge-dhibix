@@ -53,7 +53,7 @@ func schedulePower(ctx context.Context, params json.RawMessage, flag, systemctlV
 		msg = msg[:200]
 	}
 	if msg == "" {
-		msg = "Requested from Edgicode Server Admin"
+		msg = "Requested from Edge Dhibix"
 	}
 	at := time.Now().UTC().Add(time.Duration(p.DelaySeconds) * time.Second)
 	progress(50, "scheduling")
@@ -96,7 +96,7 @@ func schedulePower(ctx context.Context, params json.RawMessage, flag, systemctlV
 }
 
 func runSystemCancelShutdown(ctx context.Context, cfg Config, params json.RawMessage, _ progressFn) (opResult, error) {
-	if _, err := runPriv(ctx, "shutdown", "-c", "Cancelled from Edgicode Server Admin"); err != nil {
+	if _, err := runPriv(ctx, "shutdown", "-c", "Cancelled from Edge Dhibix"); err != nil {
 		return opResult{}, err
 	}
 	return opResult{Output: "scheduled shutdown cancelled", Result: map[string]any{"cancelled": true}}, nil

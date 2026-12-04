@@ -8,7 +8,7 @@ This document describes the centralized build, release, and multi-server deploym
 
 ```text
 ┌─────────────────────────────────────────────────────────────────┐
-│                   mood810/server-admin (Single Source of Truth)  │
+│                   mood810/edge-dhibix (Single Source of Truth)  │
 │                                                                 │
 │  agent/                ─── Go Source Code                       │
 │  .github/workflows/    ─── release-agent.yml (Builds & Publishes)│
@@ -33,14 +33,14 @@ This document describes the centralized build, release, and multi-server deploym
 ```
 
 ### Key Principles
-1. **Single Source of Truth:** `mood810/server-admin` is the only repository with agent Go code, build workflows, and installation scripts.
+1. **Single Source of Truth:** `mood810/edge-dhibix` is the only repository with agent Go code, build workflows, and installation scripts.
 2. **Lean Server Repos:** Application server repositories (like `mood810/mail`) do **not** contain any agent code, workflows, or systemd files.
 3. **Architecture Agnostic:** Cross-compiles for both `linux/amd64` (Intel/AMD) and `linux/arm64` (ARM / Graviton / Ampere).
 4. **Safety & Zero Downtime:** Checksum verification prior to binary swap, with automatic rollback if an updated binary fails to boot.
 
 ---
 
-## 2. File Locations (in `server-admin`)
+## 2. File Locations (in `edge-dhibix`)
 
 | Path | Purpose |
 | :--- | :--- |
@@ -63,7 +63,7 @@ git push origin v0.5.1
 The `release-agent.yml` workflow will automatically trigger, build static binaries for both architectures, generate `checksums.txt`, and publish GitHub Release `v0.5.1`.
 
 ### Option B: Via GitHub Actions UI
-1. Navigate to `mood810/server-admin` on GitHub.
+1. Navigate to `mood810/edge-dhibix` on GitHub.
 2. Click **Actions** → **Release Edgicode Agent**.
 3. Click **Run workflow**, enter the version tag (e.g. `v0.5.1`), and click **Run**.
 
@@ -74,11 +74,11 @@ The `release-agent.yml` workflow will automatically trigger, build static binari
 On any clean or newly provisioned Linux server (Hetzner, AWS, DigitalOcean, etc.), run as root:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/mood810/server-admin/main/scripts/install-agent.sh | sudo \
+curl -fsSL https://raw.githubusercontent.com/mood810/edge-dhibix/main/scripts/install-agent.sh | sudo \
   GITHUB_TOKEN="ghp_your_github_token" \
   SERVER_ID="srv_your_unique_server_id" \
   AGENT_TOKEN="agt_your_agent_secret_token" \
-  SERVER_API_URL="https://server-api.edgicode.com" \
+  SERVER_API_URL="https://dhibix-api.edgicode.com" \
   bash
 ```
 
@@ -98,14 +98,14 @@ curl -fsSL https://raw.githubusercontent.com/mood810/server-admin/main/scripts/i
 When you publish a new version of the agent, update any server with one command:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/mood810/server-admin/main/scripts/update-agent.sh | sudo \
+curl -fsSL https://raw.githubusercontent.com/mood810/edge-dhibix/main/scripts/update-agent.sh | sudo \
   GITHUB_TOKEN="ghp_your_github_token" \
   bash
 ```
 
 To pin to a specific version instead of `latest`:
 ```bash
-curl -fsSL https://raw.githubusercontent.com/mood810/server-admin/main/scripts/update-agent.sh | sudo \
+curl -fsSL https://raw.githubusercontent.com/mood810/edge-dhibix/main/scripts/update-agent.sh | sudo \
   GITHUB_TOKEN="ghp_your_github_token" \
   VERSION="v0.5.2" \
   bash

@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/edgicode/server-admin/backend/internal/sshbroker"
-	"github.com/edgicode/server-admin/backend/internal/store"
+	"github.com/edgicode/edge-dhibix/backend/internal/sshbroker"
+	"github.com/edgicode/edge-dhibix/backend/internal/store"
 )
 
 func TestValidateSSHInput(t *testing.T) {
@@ -179,9 +179,9 @@ func TestTerminalLimitsFromEnv(t *testing.T) {
 }
 
 func TestWSOriginPatterns(t *testing.T) {
-	t.Setenv("CORS_ORIGINS", "https://server-admin.edgicode.com, *, ,http://localhost:3000")
+	t.Setenv("CORS_ORIGINS", "https://dhibix.edgicode.com, *, ,http://localhost:3000")
 	got := wsOriginPatterns()
-	if len(got) != 2 || got[0] != "server-admin.edgicode.com" || got[1] != "localhost:3000" {
+	if len(got) != 2 || got[0] != "dhibix.edgicode.com" || got[1] != "localhost:3000" {
 		t.Fatalf("got %v", got)
 	}
 	t.Setenv("CORS_ORIGINS", "*")

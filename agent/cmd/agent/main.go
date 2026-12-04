@@ -17,10 +17,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/edgicode/server-admin/agent/internal/buffer"
-	"github.com/edgicode/server-admin/agent/internal/enrollment"
-	"github.com/edgicode/server-admin/agent/internal/identity"
-	"github.com/edgicode/server-admin/agent/internal/metrics"
+	"github.com/edgicode/edge-dhibix/agent/internal/buffer"
+	"github.com/edgicode/edge-dhibix/agent/internal/enrollment"
+	"github.com/edgicode/edge-dhibix/agent/internal/identity"
+	"github.com/edgicode/edge-dhibix/agent/internal/metrics"
 )
 
 // Version is overridable at build time with -ldflags "-X main.Version=...".
@@ -72,7 +72,7 @@ type Report struct {
 func loadConfig() Config {
 	apiURL := os.Getenv("SERVER_API_URL")
 	if apiURL == "" {
-		apiURL = "https://server-api.edgicode.com"
+		apiURL = "https://dhibix-api.edgicode.com"
 	}
 	cfg := Config{
 		API:           strings.TrimRight(apiURL, "/"),
@@ -80,7 +80,7 @@ func loadConfig() Config {
 		ServerID:      os.Getenv("SERVER_ID"),
 		ProcRoot:      os.Getenv("HOST_PROC"),
 		HostRoot:      os.Getenv("HOST_ROOT"),
-		IdentityFile:  identity.DefaultPath(),
+		IdentityFile:  identity.DefaultIdentityPath(),
 		SpillFile:     buffer.DefaultSpillFile(),
 		SpillMaxBytes: buffer.DefaultMaxDiskBytes,
 		Interval:      15 * time.Second,
@@ -126,7 +126,7 @@ func runEnroll(ctx context.Context, cfg Config, oneTimeToken string) error {
 
 func main() {
 	enrollToken := flag.String("enroll", "", "exchange a one-time enrollment token for device credentials")
-	identityFlag := flag.String("identity-file", "", "override identity credential file path (default "+identity.DefaultIdentityPath+")")
+	identityFlag := flag.String("identity-file", "", "override identity credential file path (default "+identity.DefaultPath+")")
 	spillFlag := flag.String("spill-file", "", "override telemetry disk spill file path (default "+buffer.DefaultSpillPath+")")
 	flag.Parse()
 

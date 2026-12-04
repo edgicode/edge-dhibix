@@ -6,7 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/edgicode/server-admin/backend/internal/version"
+	"github.com/edgicode/edge-dhibix/backend/internal/version"
 )
 
 // These cases are rejected before any database lookup, so a nil store is fine.

@@ -237,7 +237,7 @@ func sensitive(logical string) bool {
 		"/etc/security/opasswd", "/etc/master.passwd":
 		return true
 	}
-	for _, pre := range []string{"/etc/sudoers.d", "/etc/edgicode-agent", "/var/lib/edgicode-agent", "/root/.ssh", "/proc", "/sys", "/dev"} {
+	for _, pre := range []string{"/etc/sudoers.d", "/etc/edgicode-agent", "/var/lib/edgicode-agent", "/var/lib/edge-dhibix", "/var/lib/server-admin", "/root/.ssh", "/proc", "/sys", "/dev"} {
 		if logical == pre || strings.HasPrefix(logical, pre+"/") {
 			return true
 		}
@@ -249,7 +249,7 @@ func sensitive(logical string) bool {
 	if strings.Contains(logical, "/.ssh/") && strings.HasPrefix(base, "id_") && !strings.HasSuffix(base, ".pub") {
 		return true
 	}
-	if base == "agent.env" || strings.HasSuffix(base, ".key") {
+	if base == "agent.env" || base == "identity.json" || base == "telemetry.spill" || strings.HasSuffix(base, ".key") {
 		return true
 	}
 	return false

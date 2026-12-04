@@ -3,7 +3,7 @@ package main
 // End-to-end tests against a real PostgreSQL. They run only when
 // TEST_DATABASE_URL is set, e.g.
 //
-//	TEST_DATABASE_URL=postgres://postgres@127.0.0.1:5432/serveradmin?sslmode=disable go test ./...
+//	TEST_DATABASE_URL=postgres://postgres@127.0.0.1:5432/dhibix?sslmode=disable go test ./...
 //
 // Each run creates and drops its own schema, so it never touches existing tables.
 
@@ -23,10 +23,10 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
-	"github.com/edgicode/server-admin/backend/internal/config"
-	"github.com/edgicode/server-admin/backend/internal/ratelimit"
-	"github.com/edgicode/server-admin/backend/internal/store"
-	"github.com/edgicode/server-admin/backend/migrations"
+	"github.com/edgicode/edge-dhibix/backend/internal/config"
+	"github.com/edgicode/edge-dhibix/backend/internal/ratelimit"
+	"github.com/edgicode/edge-dhibix/backend/internal/store"
+	"github.com/edgicode/edge-dhibix/backend/migrations"
 )
 
 const testAdminToken = "test-admin-token-0123456789abcdef0123456789"

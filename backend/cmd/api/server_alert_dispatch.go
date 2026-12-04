@@ -20,8 +20,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/edgicode/server-admin/backend/internal/mailer"
-	"github.com/edgicode/server-admin/backend/internal/store"
+	"github.com/edgicode/edge-dhibix/backend/internal/mailer"
+	"github.com/edgicode/edge-dhibix/backend/internal/store"
 )
 
 // alertEvent is a newly raised or newly resolved alert awaiting delivery.
@@ -237,7 +237,7 @@ func sendServerChannel(ctx context.Context, c store.ServerChannel, title, messag
 		if !mc.Configured() {
 			return errors.New("email delivery is not configured (SMTP)")
 		}
-		return mailer.Send(ctx, mc, mailer.ParseRecipients(cfg["emails"]), "[Server Admin] "+title, text)
+		return mailer.Send(ctx, mc, mailer.ParseRecipients(cfg["emails"]), "[Edge Dhibix] "+title, text)
 	case "pagerduty":
 		action, sev := "trigger", "critical"
 		if resolved {
@@ -251,7 +251,7 @@ func sendServerChannel(ctx context.Context, c store.ServerChannel, title, messag
 			dedup = *al.ServerID + ":" + al.Metric
 		}
 		return postJSON(ctx, "https://events.pagerduty.com/v2/enqueue", map[string]any{"routing_key": cfg["routing_key"],
-			"event_action": action, "dedup_key": dedup, "payload": map[string]any{"summary": title, "source": "edgicode-server-admin", "severity": sev}})
+			"event_action": action, "dedup_key": dedup, "payload": map[string]any{"summary": title, "source": "edge-dhibix", "severity": sev}})
 	default:
 		return errors.New("unsupported channel type " + c.Type)
 	}

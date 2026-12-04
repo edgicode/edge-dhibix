@@ -13,10 +13,10 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
-	"github.com/edgicode/server-admin/backend/internal/netaddr"
-	"github.com/edgicode/server-admin/backend/internal/status"
-	"github.com/edgicode/server-admin/backend/internal/store"
-	"github.com/edgicode/server-admin/backend/internal/telemetry"
+	"github.com/edgicode/edge-dhibix/backend/internal/netaddr"
+	"github.com/edgicode/edge-dhibix/backend/internal/status"
+	"github.com/edgicode/edge-dhibix/backend/internal/store"
+	"github.com/edgicode/edge-dhibix/backend/internal/telemetry"
 )
 
 // maxHeartbeatBody bounds agent payloads (many mounts/interfaces still fit).

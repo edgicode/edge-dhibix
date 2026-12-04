@@ -24,10 +24,10 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/edgicode/server-admin/backend/internal/backups"
-	"github.com/edgicode/server-admin/backend/internal/operations"
-	"github.com/edgicode/server-admin/backend/internal/sshbroker"
-	"github.com/edgicode/server-admin/backend/internal/store"
+	"github.com/edgicode/edge-dhibix/backend/internal/backups"
+	"github.com/edgicode/edge-dhibix/backend/internal/operations"
+	"github.com/edgicode/edge-dhibix/backend/internal/sshbroker"
+	"github.com/edgicode/edge-dhibix/backend/internal/store"
 )
 
 const (

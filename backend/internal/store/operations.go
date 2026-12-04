@@ -10,7 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/edgicode/server-admin/backend/internal/operations"
+	"github.com/edgicode/edge-dhibix/backend/internal/operations"
 )
 
 // ErrConflict is returned when an operation is not in a state that allows

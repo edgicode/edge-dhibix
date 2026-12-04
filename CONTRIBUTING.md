@@ -1,4 +1,4 @@
-# Contributing to Edgicode Server Admin
+# Contributing to Edge Dhibix
 
 This is a private, proprietary repository. Contributions are limited to Edgicode personnel and collaborators explicitly authorized by the repository owners. Do not redistribute source code or repository materials.
 

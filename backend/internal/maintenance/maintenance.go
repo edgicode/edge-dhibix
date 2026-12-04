@@ -11,7 +11,7 @@ import (
 	"time"
 	_ "time/tzdata" // timezone database for servers without /usr/share/zoneinfo
 
-	"github.com/edgicode/server-admin/backend/internal/operations"
+	"github.com/edgicode/edge-dhibix/backend/internal/operations"
 )
 
 // Recurrence values.

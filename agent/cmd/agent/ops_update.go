@@ -27,7 +27,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/edgicode/server-admin/agent/internal/updater"
+	"github.com/edgicode/edge-dhibix/agent/internal/updater"
 )
 
 const maxAgentBinary = 128 << 20

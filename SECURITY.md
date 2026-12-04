@@ -1,6 +1,6 @@
 # Security policy
 
-Edgicode Server Admin can manage infrastructure and establish privileged SSH sessions. Treat reports involving remote execution, credentials, host trust, authorization or filesystem access as high priority.
+Edge Dhibix can manage infrastructure and establish privileged SSH sessions. Treat reports involving remote execution, credentials, host trust, authorization or filesystem access as high priority.
 
 ## Reporting a vulnerability
 

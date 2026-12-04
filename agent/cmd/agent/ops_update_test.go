@@ -19,7 +19,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/edgicode/server-admin/agent/internal/updater"
+	"github.com/edgicode/edge-dhibix/agent/internal/updater"
 )
 
 func TestAgentUpdateRegistered(t *testing.T) {

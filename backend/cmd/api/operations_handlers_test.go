@@ -4,8 +4,8 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/edgicode/server-admin/backend/internal/operations"
-	"github.com/edgicode/server-admin/backend/internal/store"
+	"github.com/edgicode/edge-dhibix/backend/internal/operations"
+	"github.com/edgicode/edge-dhibix/backend/internal/store"
 )
 
 func TestParseAuditFilter(t *testing.T) {

@@ -8,11 +8,11 @@ COPY . .
 ARG COMMIT=""
 ARG BUILD_TIME=""
 RUN VERSION="$(cat VERSION)" && \
-    PKG=github.com/edgicode/server-admin/backend/internal/version && \
+    PKG=github.com/edgicode/edge-dhibix/backend/internal/version && \
     LDFLAGS="-s -w -X ${PKG}.Version=${VERSION} -X ${PKG}.Commit=${COMMIT} -X ${PKG}.BuildTime=${BUILD_TIME}" && \
-    CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="${LDFLAGS}" -o /out/server-admin-api ./cmd/api
+    CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="${LDFLAGS}" -o /out/edge-dhibix-api ./cmd/api
 FROM gcr.io/distroless/static-debian12:nonroot
-COPY --from=build /out/server-admin-api /server-admin-api
+COPY --from=build /out/edge-dhibix-api /edge-dhibix-api
 EXPOSE 8080
 USER nonroot:nonroot
-ENTRYPOINT ["/server-admin-api"]
+ENTRYPOINT ["/edge-dhibix-api"]

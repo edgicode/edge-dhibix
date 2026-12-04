@@ -1,4 +1,4 @@
-# Edgicode Server Admin Agent
+# Edge Dhibix Agent
 
 Go daemon installed on each managed Linux server (`Version 0.6.0`, `VersionCode 2`). The agent initiates outbound API requests for telemetry and explicitly allowlisted operations; it does not require an inbound listening port.
 
@@ -22,14 +22,14 @@ sudo SERVER_API_URL=https://dhibix-api.edgicode.com edgicode-agent -enroll <one-
 
 During enrollment the agent:
 - Collects host metadata (hostname, OS, architecture, machine-id, MAC addresses) and calls `POST /api/v1/agent/enroll`.
-- Stores the returned `{server_id, agent_token}` credentials in `/var/lib/server-admin/identity.json` (overridable via `-identity-file` or `IDENTITY_FILE`) enforced with `0600` permissions and `O_NOFOLLOW`.
+- Stores the returned `{server_id, agent_token}` credentials in `/var/lib/edge-dhibix/identity.json` (overridable via `-identity-file` or `IDENTITY_FILE`) enforced with `0600` permissions and `O_NOFOLLOW`.
 
 On normal startup without `-enroll`, the agent loads credentials from the identity file first and falls back to `AGENT_TOKEN` and `SERVER_ID` environment variables for backwards compatibility.
 
 ## Crash-Resilient Disk Spill Buffer
 
 Telemetry samples and undelivered operational progress/final reports are queued in a dual-tier FIFO buffer (`internal/buffer`):
-- Bounded in-memory ring overflows automatically to `/var/lib/server-admin/telemetry.spill` (overridable via `-spill-file` or `SPILL_FILE`).
+- Bounded in-memory ring overflows automatically to `/var/lib/edge-dhibix/telemetry.spill` (overridable via `-spill-file` or `SPILL_FILE`).
 - Opens the spill file with `0600` and `O_NOFOLLOW`, enforcing a strict disk cap (`SPILL_MAX_BYTES`, default 64 MiB) via FIFO rotation.
 - On startup, unconsumed records are recovered and replayed in FIFO order before fresh telemetry.
 - On `SIGINT` / `SIGTERM`, active in-memory queue items are flushed cleanly to disk before exit.
@@ -43,10 +43,10 @@ Telemetry samples and undelivered operational progress/final reports are queued 
 
 ## Configuration
 
-- `IDENTITY_FILE`: credential JSON path (default `/var/lib/server-admin/identity.json`).
+- `IDENTITY_FILE`: credential JSON path (default `/var/lib/edge-dhibix/identity.json`).
 - `AGENT_TOKEN` / `SERVER_ID`: static credential fallback if `IDENTITY_FILE` is absent.
-- `SERVER_API_URL`: API origin; defaults to `https://server-api.edgicode.com`.
-- `SPILL_FILE` / `SPILL_MAX_BYTES`: offline spill file path (default `/var/lib/server-admin/telemetry.spill`) and cap (default 64 MiB).
+- `SERVER_API_URL`: API origin; defaults to `https://dhibix-api.edgicode.com`.
+- `SPILL_FILE` / `SPILL_MAX_BYTES`: offline spill file path (default `/var/lib/edge-dhibix/telemetry.spill`) and cap (default 64 MiB).
 - `UPDATE_PUBLIC_KEY`: base64-encoded Ed25519 public key for signed manifest updates.
 - `REPORT_INTERVAL`: heartbeat interval; minimum 5s.
 - `BACKLOG_SIZE`: bounded in-memory queue capacity before spilling (1–10000).

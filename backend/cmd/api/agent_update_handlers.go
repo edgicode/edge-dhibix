@@ -5,7 +5,7 @@ package main
 //
 // GitHub access stays on the API. AGENT_RELEASES_TOKEN (falling back to
 // GITHUB_TOKEN) reads releases of AGENT_RELEASES_REPO (default
-// mood810/server-admin); agents never see the token.
+// mood810/edge-dhibix); agents never see the token.
 
 import (
 	"bufio"
@@ -23,7 +23,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/edgicode/server-admin/backend/internal/operations"
+	"github.com/edgicode/edge-dhibix/backend/internal/operations"
 )
 
 const (
@@ -72,7 +72,7 @@ func releasesRepo() string {
 	if r := strings.TrimSpace(os.Getenv("AGENT_RELEASES_REPO")); r != "" {
 		return r
 	}
-	return "mood810/server-admin"
+	return "mood810/edge-dhibix"
 }
 
 func releasesToken() string {

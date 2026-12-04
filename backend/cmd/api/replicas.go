@@ -12,7 +12,7 @@ import (
 // received new telemetry. Every API replica LISTENs and republishes into its
 // in-process hub, so SSE clients get immediate updates regardless of which
 // replica accepted the agent's heartbeat.
-const telemetryChannel = "server_admin_telemetry"
+const telemetryChannel = "edge_dhibix_telemetry"
 
 // notifyReplicas broadcasts a new-telemetry event to all API replicas.
 // Failures are logged only: the periodic SSE tick still covers delivery.

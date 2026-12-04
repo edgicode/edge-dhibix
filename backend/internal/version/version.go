@@ -3,9 +3,9 @@
 // The release number lives in backend/VERSION. Builds inject it, together with
 // the commit and build time, through -ldflags:
 //
-//	go build -ldflags "-X github.com/edgicode/server-admin/backend/internal/version.Version=$(cat VERSION) \
-//	  -X github.com/edgicode/server-admin/backend/internal/version.Commit=$(git rev-parse --short HEAD) \
-//	  -X github.com/edgicode/server-admin/backend/internal/version.BuildTime=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+//	go build -ldflags "-X github.com/edgicode/edge-dhibix/backend/internal/version.Version=$(cat VERSION) \
+//	  -X github.com/edgicode/edge-dhibix/backend/internal/version.Commit=$(git rev-parse --short HEAD) \
+//	  -X github.com/edgicode/edge-dhibix/backend/internal/version.BuildTime=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 //
 // The default below is used by `go run` / `go test` and is kept equal to the
 // VERSION file by TestDefaultMatchesVersionFile.

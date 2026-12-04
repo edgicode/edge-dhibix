@@ -1,5 +1,5 @@
 [Unit]
-Description=Edgicode Server Admin Agent
+Description=Edge Dhibix Agent
 After=network-online.target
 Wants=network-online.target
 
@@ -32,11 +32,11 @@ RestrictRealtime=true
 # CAP_KILL lets the agent stop its own transient units on cancellation;
 # systemd-run talks to PID 1 over /run/systemd/private, which stays reachable.
 CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_SYS_ADMIN CAP_KILL
-# /var/lib/edgicode-agent stores agent state; the remaining paths match the
+# /var/lib/edge-dhibix stores enrolled identity & spill buffers; /var/lib/edgicode-agent stores legacy state;
 # writable default FILE_ROOTS (prefix '-' ignores directories absent on a host).
 # Add a systemd drop-in override if configuring custom writable FILE_ROOTS or
 # FILE_READONLY_ROOTS=none.
-ReadWritePaths=/var/lib/server-admin /var/lib/edgicode-agent -/srv -/var/www -/opt -/home
+ReadWritePaths=/var/lib/edge-dhibix /var/lib/edgicode-agent -/srv -/var/www -/opt -/home
 
 [Install]
 WantedBy=multi-user.target

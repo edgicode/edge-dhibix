@@ -24,7 +24,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/edgicode/server-admin/agent/internal/buffer"
+	"github.com/edgicode/edge-dhibix/agent/internal/buffer"
 )
 
 // ProtocolVersion of the operations channel spoken by this agent.

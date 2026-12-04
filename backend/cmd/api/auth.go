@@ -14,8 +14,8 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
-	"github.com/edgicode/server-admin/backend/internal/auth"
-	"github.com/edgicode/server-admin/backend/internal/store"
+	"github.com/edgicode/edge-dhibix/backend/internal/auth"
+	"github.com/edgicode/edge-dhibix/backend/internal/store"
 )
 
 // bearer extracts a bearer token from the Authorization header.

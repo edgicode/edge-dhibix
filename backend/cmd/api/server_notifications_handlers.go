@@ -10,7 +10,7 @@ package main
 //	POST /api/v1/servers/{id}/silence              {duration_minutes}
 
 import (
-	"github.com/edgicode/server-admin/backend/internal/mailer"
+	"github.com/edgicode/edge-dhibix/backend/internal/mailer"
 
 	"bytes"
 	"context"
@@ -28,7 +28,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
-	"github.com/edgicode/server-admin/backend/internal/store"
+	"github.com/edgicode/edge-dhibix/backend/internal/store"
 )
 
 var (
@@ -247,7 +247,7 @@ func postJSON(ctx context.Context, target string, body any) error {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", "Edgicode-ServerAdmin")
+	req.Header.Set("User-Agent", "Edge-Dhibix")
 	resp, err := notifyClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("delivery failed: %v", err)
@@ -269,7 +269,7 @@ func SendTestPing(ctx context.Context, c store.ServerChannel, host string) error
 		return postJSON(ctx, "https://api.telegram.org/bot"+cfg["bot_token"]+"/sendMessage", map[string]any{"chat_id": cfg["chat_id"], "text": text})
 	case "discord":
 		return postJSON(ctx, cfg["webhook_url"], map[string]any{"embeds": []map[string]any{{
-			"title": "Edgicode Server Admin", "description": text, "color": 0xF59E0B, "timestamp": time.Now().UTC().Format(time.RFC3339)}}})
+			"title": "Edge Dhibix", "description": text, "color": 0xF59E0B, "timestamp": time.Now().UTC().Format(time.RFC3339)}}})
 	case "slack":
 		return postJSON(ctx, cfg["webhook_url"], map[string]any{"text": text})
 	case "webhook":
@@ -283,11 +283,11 @@ func SendTestPing(ctx context.Context, c store.ServerChannel, host string) error
 		if len(to) == 0 {
 			return errors.New("enter at least one email address")
 		}
-		return mailer.Send(ctx, mc, to, "[Server Admin] Test notification for "+host,
+		return mailer.Send(ctx, mc, to, "[Edge Dhibix] Test notification for "+host,
 			text+"\n\nIf you received this, alerts for this server will reach this address.")
 	case "pagerduty":
 		return postJSON(ctx, "https://events.pagerduty.com/v2/enqueue", map[string]any{"routing_key": cfg["routing_key"],
-			"event_action": "trigger", "dedup_key": "test:" + host, "payload": map[string]any{"summary": text, "source": "edgicode-server-admin", "severity": "info"}})
+			"event_action": "trigger", "dedup_key": "test:" + host, "payload": map[string]any{"summary": text, "source": "edge-dhibix", "severity": "info"}})
 	default:
 		return errors.New("test delivery is not supported for " + c.Type)
 	}

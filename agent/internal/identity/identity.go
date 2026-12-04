@@ -16,7 +16,10 @@ import (
 )
 
 // DefaultPath is the standard persistent location for enrolled agent credentials.
-const DefaultPath = "/var/lib/server-admin/identity.json"
+const (
+	DefaultPath       = "/var/lib/edge-dhibix/identity.json"
+	legacyIdentityPath = "/var/lib/server-admin/identity.json"
+)
 
 var (
 	ErrSymlink          = errors.New("refusing to follow symlink at identity path")
@@ -182,6 +185,13 @@ func Resolve(path, envServerID, envToken, envAPI string) (Credentials, error) {
 		path = DefaultIdentityPath()
 	}
 	creds, err := Load(path)
+	if errors.Is(err, os.ErrNotExist) && path == DefaultPath {
+		if legacyCreds, lErr := Load(legacyIdentityPath); lErr == nil {
+			creds, err = legacyCreds, nil
+		} else if !errors.Is(lErr, os.ErrNotExist) {
+			return Credentials{}, lErr
+		}
+	}
 	if err == nil {
 		if creds.APIURL == "" {
 			creds.APIURL = strings.TrimRight(strings.TrimSpace(envAPI), "/")

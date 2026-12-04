@@ -63,7 +63,7 @@ func TestManifestValidAndInvalidSignatures(t *testing.T) {
 	sum := sha256.Sum256(payload)
 	m := Manifest{
 		Version:   "0.6.0",
-		BinaryURL: "https://releases.edgicode.com/server-admin-agent-linux-amd64",
+		BinaryURL: "https://releases.edgicode.com/edgicode-agent-linux-amd64",
 		SHA256:    hex.EncodeToString(sum[:]),
 		Size:      int64(len(payload)),
 	}
@@ -158,7 +158,7 @@ func TestDownloadSHA256MismatchAndSizeEnforcement(t *testing.T) {
 		Size:      int64(len(validELF)),
 	})
 
-	target := filepath.Join(t.TempDir(), "server-admin-agent")
+	target := filepath.Join(t.TempDir(), "edgicode-agent")
 	_ = os.WriteFile(target, []byte("old-binary"), 0o755)
 
 	cfg := Config{

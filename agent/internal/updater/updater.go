@@ -37,7 +37,7 @@ const (
 )
 
 // DefaultPublicKeyBase64 may be overridden at build time via -ldflags
-// "-X github.com/edgicode/server-admin/agent/internal/updater.DefaultPublicKeyBase64=..."
+// "-X github.com/edgicode/edge-dhibix/agent/internal/updater.DefaultPublicKeyBase64=..."
 // or at runtime via UPDATE_PUBLIC_KEY.
 var DefaultPublicKeyBase64 = ""
 

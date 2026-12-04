@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/edgicode/server-admin/backend/internal/config"
-	"github.com/edgicode/server-admin/backend/internal/status"
+	"github.com/edgicode/edge-dhibix/backend/internal/config"
+	"github.com/edgicode/edge-dhibix/backend/internal/status"
 )
 
 // maintenanceLock ensures only one API replica or worker runs maintenance.

@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"sync"
 
-	"github.com/edgicode/server-admin/agent/internal/buffer"
+	"github.com/edgicode/edge-dhibix/agent/internal/buffer"
 )
 
 // permanentError marks an API rejection that retrying cannot fix (invalid

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/edgicode/server-admin/backend/internal/store"
+	"github.com/edgicode/edge-dhibix/backend/internal/store"
 )
 
 func TestValidateAlertRulesOrdering(t *testing.T) {

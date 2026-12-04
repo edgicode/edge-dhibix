@@ -1,6 +1,6 @@
 # API reference (initial implementation)
 
-Base URL: `https://server-api.edgicode.com/api/v1`
+Base URL: `https://dhibix-api.edgicode.com/api/v1`
 
 | Method | Path | Purpose |
 |---|---|---|

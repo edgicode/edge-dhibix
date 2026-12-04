@@ -1,6 +1,6 @@
-# Server Admin Dashboard
+# Edge Dhibix Dashboard
 
-Next.js App Router dashboard for Edgicode Server Admin. The package uses Next.js 16, React 19 and TypeScript.
+Next.js App Router dashboard for Edge Dhibix. The package uses Next.js 16, React 19 and TypeScript.
 
 ## Development
 
