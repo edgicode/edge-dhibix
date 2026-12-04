@@ -38,3 +38,22 @@ func TestInvalid(t *testing.T) {
 		}
 	}
 }
+
+func TestCentralAuthDefaultsAndValidation(t *testing.T) {
+	c, err := CentralAuthFromEnv(env(nil))
+	if err != nil {
+		t.Fatalf("defaults failed: %v", err)
+	}
+	if c.EdgicodeServerURL != "https://server.edgicode.com" {
+		t.Fatalf("unexpected server url: %s", c.EdgicodeServerURL)
+	}
+	if len(c.OAuthAudiences) != 2 || c.OAuthAudiences[0] != "https://dhibix-api.edgicode.com" {
+		t.Fatalf("unexpected audiences: %v", c.OAuthAudiences)
+	}
+	if _, err := CentralAuthFromEnv(env(map[string]string{
+		"APP_ENV":             "production",
+		"EDGICODE_SERVER_URL": "http://server.edgicode.com",
+	})); err == nil {
+		t.Fatal("expected error for HTTP server URL in production")
+	}
+}

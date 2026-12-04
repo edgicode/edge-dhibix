@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { TabLink } from "../tab-link";
 import { useEffect, useState } from "react";
 import { ShieldAlert, SquareTerminal } from "lucide-react";
 import { getTerminalStatus, statusInfo, type TerminalStatus } from "../../lib/api";
@@ -50,9 +50,9 @@ export function SSHFallbackCard({ serverId }: { serverId:string }) {
             </p>
           </div>
           {status.can_open && (
-            <Link href={`/servers/${serverId}/terminal`} className="btn touch">
+            <TabLink href={`/servers/${serverId}/terminal`} className="btn touch">
               <SquareTerminal size={15} /> Open SSH terminal
-            </Link>
+            </TabLink>
           )}
         </div>
       )}

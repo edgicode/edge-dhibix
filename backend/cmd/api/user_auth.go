@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -12,7 +10,6 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
-	"golang.org/x/crypto/bcrypt"
 
 	"github.com/edgicode/server-admin/backend/internal/store"
 )
@@ -28,185 +25,25 @@ func userFromContext(ctx context.Context) *store.User {
 	return nil
 }
 
-// login handles user authentication with username and password.
-func (a *API) login(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Username string `json:"username"`
-		Password string `json:"password"`
-	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
-		return
-	}
-
-	in.Username = strings.TrimSpace(in.Username)
-	if in.Username == "" || in.Password == "" {
-		writeError(w, http.StatusBadRequest, "username and password are required")
-		return
-	}
-
-	client := clientKey(r)
-	if ok, wait := a.authFailLimit.Allow(client); !ok {
-		tooMany(w, wait, "too many failed login attempts, please try again later")
-		return
-	}
-
-	u, err := a.store.GetUserByUsername(r.Context(), in.Username)
-	if err != nil || bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(in.Password)) != nil {
-		writeError(w, http.StatusUnauthorized, "invalid username or password")
-		return
-	}
-
-	a.authFailLimit.Refund(client)
-
-	// Issue 1-hour session token
-	tokenBytes := make([]byte, 32)
-	if _, err := rand.Read(tokenBytes); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to generate session")
-		return
-	}
-	token := hex.EncodeToString(tokenBytes)
-	tokenHash := a.hashToken(token)
-
-	now := time.Now().UTC()
-	expiresAt := now.Add(1 * time.Hour)
-
-	sess := &store.Session{
-		ID:        uuid.NewString(),
-		TokenHash: tokenHash,
-		UserID:    u.ID,
-		ExpiresAt: expiresAt,
-		CreatedAt: now,
-		IPAddress: client,
-		UserAgent: r.UserAgent(),
-	}
-
-	if err := a.store.CreateSession(r.Context(), sess); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to persist session")
-		return
-	}
-
-	a.audit(r, "user.login", "", map[string]any{
-		"user_id":              u.ID,
-		"username":             u.Username,
-		"must_change_password": u.MustChangePassword,
-	})
-
-	writeJSON(w, http.StatusOK, map[string]any{
-		"token":              token,
-		"expires_at":         expiresAt.Format(time.RFC3339),
-		"expires_in_seconds": 3600,
-		"user": map[string]any{
-			"id":                   u.ID,
-			"username":             u.Username,
-			"email":                u.Email,
-			"given_name":           u.GivenName,
-			"surname":              u.Surname,
-			"role":                 u.Role,
-			"must_change_password": u.MustChangePassword,
-		},
-	})
-}
-
-// authMe returns current authenticated user profile and session expiration.
+// authMe returns the authenticated Dhibix administrator profile linked to Edgicode Central.
 func (a *API) authMe(w http.ResponseWriter, r *http.Request) {
 	u := userFromContext(r.Context())
 	if u == nil {
 		writeError(w, http.StatusUnauthorized, "not authenticated")
 		return
 	}
-
 	writeJSON(w, http.StatusOK, map[string]any{
 		"user": map[string]any{
-			"id":                   u.ID,
-			"username":             u.Username,
-			"email":                u.Email,
-			"given_name":           u.GivenName,
-			"surname":              u.Surname,
-			"role":                 u.Role,
-			"must_change_password": u.MustChangePassword,
+			"id":              u.ID,
+			"central_user_id": u.CentralUserID,
+			"username":        u.Username,
+			"email":           u.Email,
+			"display_name":    u.DisplayName,
+			"given_name":      u.GivenName,
+			"surname":         u.Surname,
+			"role":            u.Role,
+			"active":          u.Active,
 		},
-	})
-}
-
-// changePassword updates the user's password and clears the must_change_password flag.
-func (a *API) changePassword(w http.ResponseWriter, r *http.Request) {
-	u := userFromContext(r.Context())
-	if u == nil {
-		writeError(w, http.StatusUnauthorized, "authentication required")
-		return
-	}
-
-	var in struct {
-		CurrentPassword string `json:"current_password"`
-		NewPassword     string `json:"new_password"`
-	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
-		return
-	}
-
-	if in.CurrentPassword == "" || in.NewPassword == "" {
-		writeError(w, http.StatusBadRequest, "current password and new password are required")
-		return
-	}
-
-	if len(in.NewPassword) < 8 {
-		writeError(w, http.StatusBadRequest, "new password must be at least 8 characters long")
-		return
-	}
-
-	// Verify current password against fresh record from DB
-	freshUser, err := a.store.GetUserByID(r.Context(), u.ID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "database error")
-		return
-	}
-
-	if err := bcrypt.CompareHashAndPassword([]byte(freshUser.PasswordHash), []byte(in.CurrentPassword)); err != nil {
-		writeError(w, http.StatusBadRequest, "current password is incorrect")
-		return
-	}
-
-	newHash, err := bcrypt.GenerateFromPassword([]byte(in.NewPassword), bcrypt.DefaultCost)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to hash password")
-		return
-	}
-
-	if err := a.store.UpdatePassword(r.Context(), u.ID, string(newHash), false); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to update password")
-		return
-	}
-
-	a.audit(r, "user.password_changed", "", map[string]any{
-		"user_id":  u.ID,
-		"username": u.Username,
-	})
-
-	writeJSON(w, http.StatusOK, map[string]any{
-		"status":  "ok",
-		"message": "password updated successfully",
-	})
-}
-
-// logout invalidates the caller's active session.
-func (a *API) logout(w http.ResponseWriter, r *http.Request) {
-	token := bearer(r)
-	if token == "" {
-		if c, err := r.Cookie("server_admin_token"); err == nil && c.Value != "" {
-			token = c.Value
-		}
-	}
-
-	if token != "" {
-		_ = a.store.DeleteSession(r.Context(), a.hashToken(token))
-		a.audit(r, "user.logout", "", nil)
-	}
-
-	writeJSON(w, http.StatusOK, map[string]any{
-		"status":  "ok",
-		"message": "logged out",
 	})
 }
 
@@ -221,16 +58,17 @@ func (a *API) listUsers(w http.ResponseWriter, r *http.Request) {
 }
 
 type createUserRequest struct {
-	Username           string `json:"username"`
-	Email              string `json:"email"`
-	GivenName          string `json:"given_name"`
-	Surname            string `json:"surname"`
-	Role               string `json:"role"`
-	Password           string `json:"password"`
-	MustChangePassword *bool  `json:"must_change_password"`
+	CentralUserID *string `json:"central_user_id"`
+	Username      string  `json:"username"`
+	Email         string  `json:"email"`
+	DisplayName   string  `json:"display_name"`
+	GivenName     string  `json:"given_name"`
+	Surname       string  `json:"surname"`
+	Role          string  `json:"role"`
+	Active        *bool   `json:"active"`
 }
 
-// createUser provisions a new administrator account.
+// createUser provisions a new Dhibix administrator linked to Edgicode Central (by email or central_user_id).
 func (a *API) createUser(w http.ResponseWriter, r *http.Request) {
 	var in createUserRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
@@ -238,20 +76,19 @@ func (a *API) createUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cleanUsername := strings.ToLower(strings.TrimSpace(in.Username))
 	cleanEmail := strings.ToLower(strings.TrimSpace(in.Email))
-
-	if cleanUsername == "" {
-		writeError(w, http.StatusBadRequest, "username is required")
-		return
-	}
 	if cleanEmail == "" {
 		writeError(w, http.StatusBadRequest, "email is required")
 		return
 	}
-	if len(in.Password) < 8 {
-		writeError(w, http.StatusBadRequest, "password must be at least 8 characters")
-		return
+	cleanUsername := strings.ToLower(strings.TrimSpace(in.Username))
+	if cleanUsername == "" {
+		if at := strings.IndexByte(cleanEmail, '@'); at > 0 {
+			cleanUsername = cleanEmail[:at]
+		} else {
+			writeError(w, http.StatusBadRequest, "username is required")
+			return
+		}
 	}
 
 	role := strings.ToLower(strings.TrimSpace(in.Role))
@@ -259,40 +96,58 @@ func (a *API) createUser(w http.ResponseWriter, r *http.Request) {
 		role = "admin"
 	}
 
-	// Check if username already exists
+	caller := userFromContext(r.Context())
+	if role == "super_admin" && caller != nil && caller.Role != "super_admin" {
+		writeError(w, http.StatusForbidden, "only super administrators may grant super administrator role")
+		return
+	}
+
 	if _, err := a.store.GetUserByUsername(r.Context(), cleanUsername); err == nil {
 		writeError(w, http.StatusConflict, "a user with this username already exists")
 		return
 	}
-
-	hash, err := bcrypt.GenerateFromPassword([]byte(in.Password), bcrypt.DefaultCost)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to hash password")
+	if _, err := a.store.GetUserByEmail(r.Context(), cleanEmail); err == nil {
+		writeError(w, http.StatusConflict, "a user with this email already exists")
 		return
 	}
 
-	mustChange := true
-	if in.MustChangePassword != nil {
-		mustChange = *in.MustChangePassword
+	active := true
+	if in.Active != nil {
+		active = *in.Active
+	}
+
+	var centralPtr *string
+	if in.CentralUserID != nil {
+		if trimmed := strings.TrimSpace(*in.CentralUserID); trimmed != "" {
+			centralPtr = &trimmed
+		}
+	}
+
+	given := strings.TrimSpace(in.GivenName)
+	surname := strings.TrimSpace(in.Surname)
+	display := strings.TrimSpace(in.DisplayName)
+	if display == "" {
+		display = strings.TrimSpace(given + " " + surname)
 	}
 
 	now := time.Now().UTC()
 	newUser := &store.User{
-		ID:                 uuid.NewString(),
-		Username:           cleanUsername,
-		Email:              cleanEmail,
-		PasswordHash:       string(hash),
-		GivenName:          strings.TrimSpace(in.GivenName),
-		Surname:            strings.TrimSpace(in.Surname),
-		Role:               role,
-		MustChangePassword: mustChange,
-		CreatedAt:          now,
-		UpdatedAt:          now,
+		ID:            uuid.NewString(),
+		CentralUserID: centralPtr,
+		Username:      cleanUsername,
+		Email:         cleanEmail,
+		DisplayName:   display,
+		GivenName:     given,
+		Surname:       surname,
+		Role:          role,
+		Active:        active,
+		CreatedAt:     now,
+		UpdatedAt:     now,
 	}
 
 	if err := a.store.CreateUser(r.Context(), newUser); err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") {
-			writeError(w, http.StatusConflict, "username or email already in use")
+			writeError(w, http.StatusConflict, "username, email, or central user id already in use")
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "failed to create user: "+err.Error())
@@ -305,7 +160,6 @@ func (a *API) createUser(w http.ResponseWriter, r *http.Request) {
 		"email":    newUser.Email,
 		"role":     newUser.Role,
 	})
-
 	writeJSON(w, http.StatusCreated, newUser)
 }
 
@@ -329,23 +183,23 @@ func (a *API) getUser(w http.ResponseWriter, r *http.Request) {
 }
 
 type updateUserRequest struct {
-	Username           *string `json:"username"`
-	Email              *string `json:"email"`
-	GivenName          *string `json:"given_name"`
-	Surname            *string `json:"surname"`
-	Role               *string `json:"role"`
-	Password           *string `json:"password"`
-	MustChangePassword *bool   `json:"must_change_password"`
+	CentralUserID *string `json:"central_user_id"`
+	Username      *string `json:"username"`
+	Email         *string `json:"email"`
+	DisplayName   *string `json:"display_name"`
+	GivenName     *string `json:"given_name"`
+	Surname       *string `json:"surname"`
+	Role          *string `json:"role"`
+	Active        *bool   `json:"active"`
 }
 
-// updateUser modifies an existing administrator account.
+// updateUser modifies an existing Dhibix administrator account.
 func (a *API) updateUser(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	if id == "" {
 		writeError(w, http.StatusBadRequest, "user id is required")
 		return
 	}
-
 	var in updateUserRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -369,11 +223,19 @@ func (a *API) updateUser(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-
 	if caller != nil {
 		if target.Role == "super_admin" && caller.Role != "super_admin" && caller.ID != target.ID {
 			writeError(w, http.StatusForbidden, "only super administrators may edit a super administrator")
 			return
+		}
+	}
+
+	if in.CentralUserID != nil {
+		trimmed := strings.TrimSpace(*in.CentralUserID)
+		if trimmed == "" {
+			target.CentralUserID = nil
+		} else {
+			target.CentralUserID = &trimmed
 		}
 	}
 
@@ -398,17 +260,24 @@ func (a *API) updateUser(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "email cannot be empty")
 			return
 		}
-		target.Email = cleanEmail
+		if cleanEmail != strings.ToLower(target.Email) {
+			if existing, err := a.store.GetUserByEmail(r.Context(), cleanEmail); err == nil && existing != nil && existing.ID != target.ID {
+				writeError(w, http.StatusConflict, "a user with this email already exists")
+				return
+			}
+			target.Email = cleanEmail
+		}
 	}
 
+	if in.DisplayName != nil {
+		target.DisplayName = strings.TrimSpace(*in.DisplayName)
+	}
 	if in.GivenName != nil {
 		target.GivenName = strings.TrimSpace(*in.GivenName)
 	}
-
 	if in.Surname != nil {
 		target.Surname = strings.TrimSpace(*in.Surname)
 	}
-
 	if in.Role != nil {
 		role := strings.ToLower(strings.TrimSpace(*in.Role))
 		if role != "super_admin" && role != "admin" && role != "operator" && role != "viewer" {
@@ -420,29 +289,22 @@ func (a *API) updateUser(w http.ResponseWriter, r *http.Request) {
 		}
 		target.Role = role
 	}
-
-	if in.Password != nil && strings.TrimSpace(*in.Password) != "" {
-		if len(*in.Password) < 8 {
-			writeError(w, http.StatusBadRequest, "password must be at least 8 characters")
+	if in.Active != nil {
+		if caller != nil && caller.ID == target.ID && !*in.Active {
+			writeError(w, http.StatusBadRequest, "cannot disable your own account")
 			return
 		}
-		hash, err := bcrypt.GenerateFromPassword([]byte(*in.Password), bcrypt.DefaultCost)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "failed to hash password")
-			return
-		}
-		target.PasswordHash = string(hash)
+		target.Active = *in.Active
 	}
 
-	if in.MustChangePassword != nil {
-		target.MustChangePassword = *in.MustChangePassword
+	if target.DisplayName == "" {
+		target.DisplayName = strings.TrimSpace(target.GivenName + " " + target.Surname)
 	}
 
 	target.UpdatedAt = time.Now().UTC()
-
 	if err := a.store.UpdateUser(r.Context(), target); err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") {
-			writeError(w, http.StatusConflict, "username or email already in use")
+			writeError(w, http.StatusConflict, "username, email, or central user id already in use")
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "failed to update user: "+err.Error())
@@ -454,24 +316,22 @@ func (a *API) updateUser(w http.ResponseWriter, r *http.Request) {
 		"username": target.Username,
 		"email":    target.Email,
 		"role":     target.Role,
+		"active":   target.Active,
 	})
-
 	writeJSON(w, http.StatusOK, target)
 }
 
-// deleteUser removes a user account and invalidates their active sessions.
+// deleteUser removes a user account.
 func (a *API) deleteUser(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	if id == "" {
 		writeError(w, http.StatusBadRequest, "user id is required")
 		return
 	}
-
 	if strings.EqualFold(id, store.ProtectedUserID) {
 		writeError(w, http.StatusForbidden, "user "+store.ProtectedUserID+" is protected and cannot be deleted")
 		return
 	}
-
 	target, err := a.store.GetUserByID(r.Context(), id)
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "user not found")
@@ -494,7 +354,6 @@ func (a *API) deleteUser(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	_ = a.store.DeleteUserSessions(r.Context(), id)
 	if err := a.store.DeleteUser(r.Context(), id); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "user not found")
@@ -508,7 +367,6 @@ func (a *API) deleteUser(w http.ResponseWriter, r *http.Request) {
 		"user_id":  id,
 		"username": target.Username,
 	})
-
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":  "ok",
 		"message": "user deleted",

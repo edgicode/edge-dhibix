@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	"github.com/edgicode/server-admin/backend/internal/auth"
 	"github.com/edgicode/server-admin/backend/internal/store"
 )
 
@@ -25,7 +26,7 @@ func bearer(r *http.Request) string {
 	return ""
 }
 
-// extractToken retrieves the bearer or session token from Authorization header or cookie.
+// extractToken retrieves a bearer or static admin token from Authorization or X-Auth-Token headers.
 func extractToken(r *http.Request) string {
 	if t := bearer(r); t != "" {
 		return t
@@ -33,47 +34,62 @@ func extractToken(r *http.Request) string {
 	if t := strings.TrimSpace(r.Header.Get("X-Auth-Token")); t != "" {
 		return t
 	}
-	if c, err := r.Cookie("server_admin_token"); err == nil && strings.TrimSpace(c.Value) != "" {
-		return strings.TrimSpace(c.Value)
-	}
 	return ""
 }
 
-// requireAdmin protects dashboard/management routes with user sessions or ADMIN_API_TOKEN.
-// When a session is valid, the authenticated user is injected into the request context.
+// requireAdmin protects dashboard/management routes with Edgicode Central authentication
+// (X-Account-Context or OAuth/JWKS Bearer) or a configured static ADMIN_API_TOKEN.
 func (a *API) requireAdmin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		t := extractToken(r)
-		if t != "" {
-			tokenHash := a.hashToken(t)
-
-			// 1. Verify against active user sessions
-			sess, user, err := a.store.GetSessionAndUser(r.Context(), tokenHash)
-			if err == nil && sess != nil && user != nil {
-				ctx := context.WithValue(r.Context(), userContextKey, user)
-				next.ServeHTTP(w, r.WithContext(ctx))
-				return
-			}
-
-			// 2. Fall back to static ADMIN_API_TOKEN if configured
-			if a.adminToken != "" && constantEqual(tokenHash, a.adminTokenHash) {
+		if a.adminToken != "" {
+			if t := extractToken(r); t != "" && constantEqual(a.hashToken(t), a.adminTokenHash) {
 				next.ServeHTTP(w, r)
 				return
 			}
+		}
 
-			writeError(w, http.StatusUnauthorized, "session expired or invalid")
+		if a.authenticator == nil {
+			writeError(w, http.StatusUnauthorized, "authentication required")
 			return
 		}
 
-		if a.adminToken == "" {
-			hasAdmin, _ := a.store.SuperAdminExists(r.Context())
-			if !hasAdmin {
-				next.ServeHTTP(w, r)
+		cu, err := a.authenticator.AuthenticateRequest(r)
+		if err != nil {
+			if errors.Is(err, auth.ErrForbiddenAudience) {
+				writeError(w, http.StatusForbidden, "token audience is not valid for dhibix-api")
 				return
 			}
+			if errors.Is(err, auth.ErrIdentityUnavailable) {
+				writeError(w, http.StatusServiceUnavailable, "central authentication service unavailable")
+				return
+			}
+			writeError(w, http.StatusUnauthorized, "authentication required")
+			return
 		}
 
-		writeError(w, http.StatusUnauthorized, "authentication required")
+		user, err := a.store.ResolveCentralUser(r.Context(), cu.ID, cu.Email, cu.DisplayName)
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusForbidden, "no dhibix access for this account")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusServiceUnavailable, "unable to verify user access")
+			return
+		}
+		if !user.Active {
+			writeError(w, http.StatusForbidden, "account disabled")
+			return
+		}
+
+		if cu.Email != "" && user.Email == "" {
+			user.Email = cu.Email
+		}
+		if cu.DisplayName != "" && user.DisplayName == "" {
+			user.DisplayName = cu.DisplayName
+		}
+
+		ctx := context.WithValue(r.Context(), userContextKey, user)
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 

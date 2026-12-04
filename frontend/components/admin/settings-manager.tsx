@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useTabRouter } from "../tab-link";
 import {
   RebootEvent, SERVER_RESTRICTIONS, ServerSettings, cancelPower, deleteServer, disconnectAgent, fetchPowerEvents, fetchServerSettings, isActivePower,
   requestPower, updateServerSettings,
@@ -22,7 +22,7 @@ export function SettingsManager({ serverId }: { serverId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<ConfirmSpec | null>(null);
   const [powerDlg, setPowerDlg] = useState<"reboot" | "shutdown" | null>(null);
-  const router = useRouter();
+  const router = useTabRouter();
 
   useEffect(() => {
     if (settings.data) {

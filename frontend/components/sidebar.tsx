@@ -1,15 +1,17 @@
 "use client";
-import Link from "next/link";
+
 import { usePathname } from "next/navigation";
 import {
   Activity, AlertTriangle, ArrowLeft, Boxes, Container, DatabaseBackup, FolderOpen, Gauge, HardDrive,
-  HeartPulse, LayoutDashboard, LifeBuoy, ListTree, Network, ScrollText, Server, Settings, ShieldCheck, SquareTerminal, Users, Cog, Package, Wrench,
+  HeartPulse, LayoutDashboard, LifeBuoy, ListTree, Network, ScrollText, Server, Settings, ShieldCheck, SquareTerminal, Users,
+  Cog, Package, Wrench,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import { stripSlotPrefix } from "../lib/tab-path";
+import { TabLink } from "./tab-link";
 
 type NavItem = { label: string; href: string; icon: LucideIcon; title?: string };
 
-// Shown when no server is selected.
 const globalItems: NavItem[] = [
   { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
   { label: "Servers", href: "/servers", icon: Server },
@@ -24,7 +26,6 @@ const globalItems: NavItem[] = [
   { label: "Settings", href: "/settings", icon: Settings },
 ];
 
-// Shown inside /servers/[serverId]/*.
 const serverSections: { slug: string; label: string; title: string; icon: LucideIcon }[] = [
   { slug: "overview", label: "Overview", title: "Server overview", icon: LayoutDashboard },
   { slug: "health", label: "Health", title: "Individual server health", icon: HeartPulse },
@@ -44,9 +45,9 @@ const serverSections: { slug: string; label: string; title: string; icon: Lucide
   { slug: "settings", label: "Settings", title: "Server settings", icon: Settings },
 ];
 
-/** Returns the selected server id when the path is /servers/<id>/..., else null. */
 export function selectedServerId(path: string): string | null {
-  const m = path.match(/^\/servers\/([^/]+)(?:\/|$)/);
+  const normalized = stripSlotPrefix(path);
+  const m = normalized.match(/^\/servers\/([^/]+)(?:\/|$)/);
   if (!m || m[1] === "new") return null;
   return decodeURIComponent(m[1]);
 }
@@ -54,19 +55,25 @@ export function selectedServerId(path: string): string | null {
 function NavLink({ item, active, onNavigate }: { item: NavItem; active: boolean; onNavigate?: () => void }) {
   const I = item.icon;
   return (
-    <Link className={`navlink ${active ? "active" : ""}`} aria-current={active ? "page" : undefined} href={item.href} onClick={onNavigate} title={item.title ?? item.label}>
+    <TabLink
+      className={`navlink ${active ? "active" : ""}`}
+      aria-current={active ? "page" : undefined}
+      href={item.href}
+      onClick={onNavigate}
+      title={item.title ?? item.label}
+    >
       <I size={17} /><span>{item.label}</span>
-    </Link>
+    </TabLink>
   );
 }
 
 export function Sidebar({ open = false, onNavigate }: { open?: boolean; onNavigate?: () => void }) {
-  const path = usePathname() ?? "";
+  const rawPath = usePathname() ?? "";
+  const path = stripSlotPrefix(rawPath);
   const serverId = selectedServerId(path);
-
   return (
     <aside id="app-sidebar" className={`sidebar ${open ? "open" : ""}`} aria-label="Main navigation">
-      <div className="brand">EDGICODE<br />SERVER ADMIN</div>
+      <div className="brand">EDGICODE<br />DHIBIX</div>
       {serverId ? (
         <nav>
           <NavLink item={{ label: "All servers", href: "/servers", icon: ArrowLeft, title: "Back to all servers" }} active={false} onNavigate={onNavigate} />

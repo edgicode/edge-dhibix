@@ -9,62 +9,57 @@ import (
 )
 
 type User struct {
-	ID                 string    `json:"id"`
-	Username           string    `json:"username"`
-	Email              string    `json:"email"`
-	PasswordHash       string    `json:"-"`
-	GivenName          string    `json:"given_name"`
-	Surname            string    `json:"surname"`
-	Role               string    `json:"role"`
-	MustChangePassword bool      `json:"must_change_password"`
-	CreatedAt          time.Time `json:"created_at"`
-	UpdatedAt          time.Time `json:"updated_at"`
+	ID            string    `json:"id"`
+	CentralUserID *string   `json:"central_user_id,omitempty"`
+	Username      string    `json:"username"`
+	Email         string    `json:"email"`
+	DisplayName   string    `json:"display_name"`
+	GivenName     string    `json:"given_name"`
+	Surname       string    `json:"surname"`
+	Role          string    `json:"role"`
+	Active        bool      `json:"active"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
 }
 
-type Session struct {
-	ID        string    `json:"id"`
-	TokenHash string    `json:"-"`
-	UserID    string    `json:"user_id"`
-	ExpiresAt time.Time `json:"expires_at"`
-	CreatedAt time.Time `json:"created_at"`
-	IPAddress string    `json:"ip_address"`
-	UserAgent string    `json:"user_agent"`
-}
-
-const userCols = `id, username, email, password_hash, given_name, surname, role, must_change_password, created_at, updated_at`
+const userCols = `id, central_user_id, username, email, display_name, given_name, surname, role, active, created_at, updated_at`
 
 func scanUser(scanner interface{ Scan(...any) error }) (*User, error) {
 	var u User
+	var centralID sql.NullString
 	err := scanner.Scan(
 		&u.ID,
+		&centralID,
 		&u.Username,
 		&u.Email,
-		&u.PasswordHash,
+		&u.DisplayName,
 		&u.GivenName,
 		&u.Surname,
 		&u.Role,
-		&u.MustChangePassword,
+		&u.Active,
 		&u.CreatedAt,
 		&u.UpdatedAt,
 	)
 	if err != nil {
 		return nil, err
 	}
+	if centralID.Valid {
+		if trimmed := strings.TrimSpace(centralID.String); trimmed != "" {
+			u.CentralUserID = &trimmed
+		}
+	}
 	return &u, nil
 }
 
-// SuperAdminExists checks whether any super admin account exists in the database.
-func (s *Store) SuperAdminExists(ctx context.Context) (bool, error) {
-	var exists bool
-	err := s.DB.QueryRowContext(ctx, `
-		SELECT EXISTS(
-			SELECT 1 FROM users 
-			WHERE role = 'super_admin' 
-			   OR LOWER(username) = 'mood810' 
-			   OR LOWER(email) = 'mahmood.kaliika@edgicode.com'
-		)
-	`).Scan(&exists)
-	return exists, err
+func nullStringPtr(s *string) sql.NullString {
+	if s == nil {
+		return sql.NullString{}
+	}
+	trimmed := strings.TrimSpace(*s)
+	if trimmed == "" {
+		return sql.NullString{}
+	}
+	return sql.NullString{String: trimmed, Valid: true}
 }
 
 // GetUserByUsername retrieves a user strictly by their username (case-insensitive).
@@ -76,7 +71,6 @@ func (s *Store) GetUserByUsername(ctx context.Context, username string) (*User, 
 		WHERE LOWER(username) = $1
 		LIMIT 1
 	`, clean)
-
 	u, err := scanUser(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -87,6 +81,88 @@ func (s *Store) GetUserByUsername(ctx context.Context, username string) (*User, 
 	return u, nil
 }
 
+// GetUserByEmail retrieves a user by their email address (case-insensitive).
+func (s *Store) GetUserByEmail(ctx context.Context, email string) (*User, error) {
+	clean := strings.ToLower(strings.TrimSpace(email))
+	if clean == "" {
+		return nil, ErrNotFound
+	}
+	row := s.DB.QueryRowContext(ctx, `
+		SELECT `+userCols+`
+		FROM users
+		WHERE LOWER(email) = $1
+		LIMIT 1
+	`, clean)
+	u, err := scanUser(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return u, nil
+}
+
+// GetUserByCentralID retrieves a user linked to a Edgicode Central user ID.
+func (s *Store) GetUserByCentralID(ctx context.Context, centralID string) (*User, error) {
+	clean := strings.TrimSpace(centralID)
+	if clean == "" {
+		return nil, ErrNotFound
+	}
+	row := s.DB.QueryRowContext(ctx, `
+		SELECT `+userCols+`
+		FROM users
+		WHERE central_user_id = $1
+		LIMIT 1
+	`, clean)
+	u, err := scanUser(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return u, nil
+}
+
+// ResolveCentralUser looks up an authorized Dhibix user by Central user ID or email,
+// binding central_user_id on first sign-in for email-invited users.
+func (s *Store) ResolveCentralUser(ctx context.Context, centralID, email, displayName string) (*User, error) {
+	cleanID := strings.TrimSpace(centralID)
+	cleanEmail := strings.ToLower(strings.TrimSpace(email))
+	cleanDisplay := strings.TrimSpace(displayName)
+
+	u, err := s.GetUserByCentralID(ctx, cleanID)
+	if err == nil {
+		return u, nil
+	}
+	if !errors.Is(err, ErrNotFound) {
+		return nil, err
+	}
+	if cleanEmail == "" {
+		return nil, ErrNotFound
+	}
+
+	row := s.DB.QueryRowContext(ctx, `
+		UPDATE users
+		SET central_user_id = $1,
+		    display_name = CASE WHEN $2 <> '' AND display_name = '' THEN $2 ELSE display_name END,
+		    updated_at = now()
+		WHERE LOWER(email) = $3
+		  AND (central_user_id IS NULL OR central_user_id = '')
+		RETURNING `+userCols,
+		cleanID, cleanDisplay, cleanEmail,
+	)
+	linked, err := scanUser(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return linked, nil
+}
+
 // GetUserByID retrieves a user by their unique UUID.
 func (s *Store) GetUserByID(ctx context.Context, id string) (*User, error) {
 	row := s.DB.QueryRowContext(ctx, `
@@ -94,7 +170,6 @@ func (s *Store) GetUserByID(ctx context.Context, id string) (*User, error) {
 		FROM users
 		WHERE id = $1
 	`, id)
-
 	u, err := scanUser(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -109,102 +184,13 @@ func (s *Store) GetUserByID(ctx context.Context, id string) (*User, error) {
 func (s *Store) CreateUser(ctx context.Context, u *User) error {
 	_, err := s.DB.ExecContext(ctx, `
 		INSERT INTO users (
-			id, username, email, password_hash, given_name, surname, role, must_change_password, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-	`, u.ID, u.Username, u.Email, u.PasswordHash, u.GivenName, u.Surname, u.Role, u.MustChangePassword, u.CreatedAt, u.UpdatedAt)
+			id, central_user_id, username, email, password_hash, display_name, given_name, surname, role, must_change_password, active, created_at, updated_at
+		) VALUES ($1, $2, $3, $4, '', $5, $6, $7, $8, false, $9, $10, $11)
+	`, u.ID, nullStringPtr(u.CentralUserID), u.Username, u.Email, u.DisplayName, u.GivenName, u.Surname, u.Role, u.Active, u.CreatedAt, u.UpdatedAt)
 	return err
 }
 
-// UpdatePassword sets a new password hash and updates the must_change_password flag.
-func (s *Store) UpdatePassword(ctx context.Context, userID, newHash string, mustChangePassword bool) error {
-	res, err := s.DB.ExecContext(ctx, `
-		UPDATE users
-		SET password_hash = $1, must_change_password = $2, updated_at = now()
-		WHERE id = $3
-	`, newHash, mustChangePassword, userID)
-	if err != nil {
-		return err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		return ErrNotFound
-	}
-	return nil
-}
-
-// CreateSession inserts an active session record.
-func (s *Store) CreateSession(ctx context.Context, sess *Session) error {
-	_, err := s.DB.ExecContext(ctx, `
-		INSERT INTO user_sessions (
-			id, token_hash, user_id, expires_at, created_at, ip_address, user_agent
-		) VALUES ($1, $2, $3, $4, $5, $6, $7)
-	`, sess.ID, sess.TokenHash, sess.UserID, sess.ExpiresAt, sess.CreatedAt, sess.IPAddress, sess.UserAgent)
-	return err
-}
-
-// GetSessionAndUser verifies a session token hash and returns the user if the session is not expired.
-func (s *Store) GetSessionAndUser(ctx context.Context, tokenHash string) (*Session, *User, error) {
-	row := s.DB.QueryRowContext(ctx, `
-		SELECT 
-			s.id, s.token_hash, s.user_id, s.expires_at, s.created_at, s.ip_address, s.user_agent,
-			u.id, u.username, u.email, u.password_hash, u.given_name, u.surname, u.role, u.must_change_password, u.created_at, u.updated_at
-		FROM user_sessions s
-		JOIN users u ON u.id = s.user_id
-		WHERE s.token_hash = $1 AND s.expires_at > now()
-	`, tokenHash)
-
-	var sess Session
-	var u User
-	err := row.Scan(
-		&sess.ID,
-		&sess.TokenHash,
-		&sess.UserID,
-		&sess.ExpiresAt,
-		&sess.CreatedAt,
-		&sess.IPAddress,
-		&sess.UserAgent,
-		&u.ID,
-		&u.Username,
-		&u.Email,
-		&u.PasswordHash,
-		&u.GivenName,
-		&u.Surname,
-		&u.Role,
-		&u.MustChangePassword,
-		&u.CreatedAt,
-		&u.UpdatedAt,
-	)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil, ErrNotFound
-	}
-	if err != nil {
-		return nil, nil, err
-	}
-	return &sess, &u, nil
-}
-
-// DeleteSession invalidates a session token immediately.
-func (s *Store) DeleteSession(ctx context.Context, tokenHash string) error {
-	_, err := s.DB.ExecContext(ctx, `DELETE FROM user_sessions WHERE token_hash = $1`, tokenHash)
-	return err
-}
-
-// DeleteUserSessions invalidates all sessions for a user (e.g. upon password change).
-func (s *Store) DeleteUserSessions(ctx context.Context, userID string) error {
-	_, err := s.DB.ExecContext(ctx, `DELETE FROM user_sessions WHERE user_id = $1`, userID)
-	return err
-}
-
-// PruneExpiredSessions cleans up expired sessions from the database.
-func (s *Store) PruneExpiredSessions(ctx context.Context) error {
-	_, err := s.DB.ExecContext(ctx, `DELETE FROM user_sessions WHERE expires_at <= now()`)
-	return err
-}
-
-// ListUsers retrieves all registered users (excluding password hashes).
+// ListUsers retrieves all registered users.
 func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT `+userCols+`
@@ -215,7 +201,6 @@ func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
 		return nil, err
 	}
 	defer rows.Close()
-
 	var out []User
 	for rows.Next() {
 		u, err := scanUser(rows)
@@ -234,9 +219,9 @@ const ProtectedUserID = "149f8e7c-1325-48b5-92b2-a633e63593ff"
 func (s *Store) UpdateUser(ctx context.Context, u *User) error {
 	res, err := s.DB.ExecContext(ctx, `
 		UPDATE users
-		SET username = $1, email = $2, password_hash = $3, given_name = $4, surname = $5, role = $6, must_change_password = $7, updated_at = $8
-		WHERE id = $9
-	`, u.Username, u.Email, u.PasswordHash, u.GivenName, u.Surname, u.Role, u.MustChangePassword, u.UpdatedAt, u.ID)
+		SET central_user_id = $1, username = $2, email = $3, display_name = $4, given_name = $5, surname = $6, role = $7, active = $8, updated_at = $9
+		WHERE id = $10
+	`, nullStringPtr(u.CentralUserID), u.Username, u.Email, u.DisplayName, u.GivenName, u.Surname, u.Role, u.Active, u.UpdatedAt, u.ID)
 	if err != nil {
 		return err
 	}

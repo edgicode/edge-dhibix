@@ -1,340 +1,272 @@
 "use client";
 
-import React, { createContext, useContext, useEffect, useState } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import {
-  User,
-  getStoredToken,
-  getStoredUser,
-  getStoredExpiresAt,
-  setStoredAuth,
-  clearStoredAuth,
-  updateStoredUser,
-  isSessionExpired,
-} from "../lib/auth";
-import { hasPasskey } from "../lib/webauthn";
-import { API_URL } from "../lib/api";
+  ACCOUNTS_UI,
+  BrowserAccount,
+  clearTabSession,
+  fetchBrowserAccounts,
+  getTabUserId,
+  redirectToAccountsChooser,
+  redirectToChangePassword,
+  redirectToSignIn,
+  selectBrowserAccount,
+  validateTabContext,
+} from "../lib/session";
+import type { User } from "../lib/auth";
+import { ApiError, fetchDhibixMe } from "../lib/api";
+import { stripSlotPrefix } from "../lib/tab-path";
 
-export interface PendingAuthSession {
-  token: string;
-  user: User;
-  expires_at: string;
-  username?: string;
-}
-
-interface AuthContextType {
+interface SessionContextType {
+  accounts: BrowserAccount[];
+  currentAccount: BrowserAccount | null;
   user: User | null;
-  token: string | null;
-  isAuthenticated: boolean;
-  isLoading: boolean;
-  login: (
-    username: string,
-    password: string
-  ) => Promise<{ mustChangePassword: boolean; requiresPasskey?: boolean; error?: string }>;
-  completePasskeyAuth: (
-    pending?: PendingAuthSession
-  ) => { mustChangePassword: boolean; error?: string };
-  getPendingAuth: () => PendingAuthSession | null;
-  clearPendingAuth: () => void;
-  logout: () => Promise<void>;
-  changePassword: (
-    currentPassword: string,
-    newPassword: string
-  ) => Promise<{ success: boolean; error?: string }>;
+  slotIndex: number;
+  loading: boolean;
+  accessError: string | null;
+  switchAccount: (accountId: string) => void;
+  addAccount: () => void;
 }
 
-const AuthContext = createContext<AuthContextType | undefined>(undefined);
+const SessionContext = createContext<SessionContextType | null>(null);
 
-const PENDING_AUTH_KEY = "server_admin_pending_auth";
-
-export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [token, setToken] = useState<string | null>(null);
+export function SessionProvider({
+  slotIndex,
+  children,
+}: {
+  slotIndex: number;
+  children: React.ReactNode;
+}) {
+  const [accounts, setAccounts] = useState<BrowserAccount[]>([]);
+  const [currentAccount, setCurrentAccount] = useState<BrowserAccount | null>(null);
   const [user, setUser] = useState<User | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const router = useRouter();
-  const pathname = usePathname();
+  const [loading, setLoading] = useState(true);
+  const [accessError, setAccessError] = useState<string | null>(null);
+  const reconcilingRef = useRef(false);
 
-  // Load stored session on initial mount
+  const reconcile = useCallback(
+    async (initial = false): Promise<boolean> => {
+      if (reconcilingRef.current) return false;
+      reconcilingRef.current = true;
+      try {
+        const list = (await fetchBrowserAccounts()).sort((a, b) => a.slot_index - b.slot_index);
+        setAccounts(list);
+
+        if (!list.length) {
+          clearTabSession();
+          redirectToAccountsChooser();
+          return false;
+        }
+
+        const savedUserId = getTabUserId();
+        let target = savedUserId ? list.find((a) => a.user_id === savedUserId) : undefined;
+
+        // A new tab has no tab-local identity: bind it to the URL's requested slot.
+        if (!savedUserId && initial) {
+          target = list.find((a) => a.slot_index === slotIndex);
+        }
+        if (!target && !savedUserId) {
+          target = list[0];
+        }
+
+        // A previously authenticated account that disappeared was signed out elsewhere.
+        if (savedUserId && !target) {
+          clearTabSession();
+          redirectToAccountsChooser();
+          return false;
+        }
+
+        if (!target) {
+          redirectToSignIn();
+          return false;
+        }
+
+        const contextValid =
+          savedUserId === target.user_id && (await validateTabContext().catch(() => false));
+        if (!contextValid) {
+          const selected = await selectBrowserAccount(target.user_id);
+          if (!selected.context_token) {
+            throw new Error("Unable to establish the selected account context.");
+          }
+        }
+
+        if (target.must_change_password) {
+          redirectToChangePassword(target.slot_index);
+          return false;
+        }
+
+        setCurrentAccount(target);
+
+        if (target.slot_index !== slotIndex) {
+          const stripped = stripSlotPrefix(window.location.pathname);
+          const nextPath = stripped === "/" ? "" : stripped;
+          window.location.replace(
+            `/u/${target.slot_index}${nextPath}${window.location.search}${window.location.hash}`,
+          );
+          return false;
+        }
+
+        try {
+          const profile = await fetchDhibixMe();
+          setUser(profile);
+          setAccessError(null);
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 401) {
+            await selectBrowserAccount(target.user_id);
+            const profile = await fetchDhibixMe();
+            setUser(profile);
+            setAccessError(null);
+          } else {
+            setUser(null);
+            setAccessError(
+              err instanceof Error ? err.message : "Unable to load Edge Dhibix administrator profile.",
+            );
+          }
+        }
+
+        return true;
+      } finally {
+        reconcilingRef.current = false;
+      }
+    },
+    [slotIndex],
+  );
+
   useEffect(() => {
-    const storedToken = getStoredToken();
-    const storedUser = getStoredUser();
+    let cancelled = false;
+    const run = async () => {
+      let ready = false;
+      try {
+        ready = await reconcile(true);
+      } catch (error) {
+        console.error("Edge Dhibix session bootstrap failed:", error);
+        if (!cancelled) redirectToSignIn();
+      } finally {
+        if (!cancelled && ready) setLoading(false);
+      }
+    };
+    void run();
 
-    if (storedToken && storedUser && !isSessionExpired()) {
-      setToken(storedToken);
-      setUser(storedUser);
-    } else {
-      clearStoredAuth();
-      setToken(null);
-      setUser(null);
-    }
-    setIsLoading(false);
+    const check = () => {
+      if (document.visibilityState === "visible") {
+        void reconcile(false).catch(() => {});
+      }
+    };
+    const onAuthExpired = () => {
+      void reconcile(false).catch(() => redirectToSignIn());
+    };
+
+    window.addEventListener("focus", check);
+    window.addEventListener("edgicode:auth-expired", onAuthExpired);
+    document.addEventListener("visibilitychange", check);
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === "visible") check();
+    }, 15000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+      window.removeEventListener("focus", check);
+      window.removeEventListener("edgicode:auth-expired", onAuthExpired);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [reconcile]);
+
+  const switchAccount = useCallback(
+    (accountId: string) => {
+      const account = accounts.find((item) => item.user_id === accountId);
+      if (!account) return;
+      // noopener prevents copying the opener's sessionStorage into the new tab.
+      window.open(`/u/${account.slot_index}`, "_blank", "noopener,noreferrer");
+    },
+    [accounts],
+  );
+
+  const addAccount = useCallback(() => {
+    const continueUrl = encodeURIComponent(window.location.origin + "/u/{slot}");
+    const tab = window.open(`${ACCOUNTS_UI}/signin?continue=${continueUrl}&add=1`, "_blank");
+    if (tab) tab.opener = null;
   }, []);
 
-  // 1-Hour expiration countdown timer
-  useEffect(() => {
-    if (!token || !user) return;
-
-    const expMs = getStoredExpiresAt();
-    if (!expMs) return;
-
-    const remainingMs = expMs - Date.now();
-    if (remainingMs <= 0) {
-      handleSessionExpired();
-      return;
-    }
-
-    const timer = setTimeout(() => {
-      handleSessionExpired();
-    }, remainingMs);
-
-    return () => clearTimeout(timer);
-  }, [token, user]);
-
-  const handleSessionExpired = () => {
-    clearStoredAuth();
-    setToken(null);
-    setUser(null);
-    const search = typeof window !== "undefined" ? window.location.search : "";
-    const fullPath = (pathname || "/dashboard") + search;
-    router.replace(`/auth?next=${encodeURIComponent(fullPath)}&reason=expired`);
-  };
-
-  // Route protection
-  useEffect(() => {
-    if (isLoading) return;
-
-    const isAuthRoute = pathname === "/auth" || pathname === "/auth/passkey";
-    const isUpdatePasswordRoute =
-      pathname === "/auth/update-password" ||
-      pathname === "/update-password" ||
-      pathname === "/user/settings/security/update-password" ||
-      pathname === "/auth/change-password" ||
-      pathname === "/user/settings/security/change-password";
-
-    const search = typeof window !== "undefined" ? window.location.search : "";
-    const fullPath = (pathname || "/dashboard") + search;
-    const authenticated = Boolean(token && user && !isSessionExpired());
-
-    if (!authenticated) {
-      if (!isAuthRoute) {
-        router.replace(`/auth?next=${encodeURIComponent(fullPath)}`);
-      }
-    } else {
-      // User is authenticated
-      if (user?.must_change_password) {
-        if (!isUpdatePasswordRoute) {
-          router.replace(`/auth/update-password?next=${encodeURIComponent(fullPath)}`);
-        }
-      } else {
-        if (isAuthRoute) {
-          const params = new URLSearchParams(search);
-          const next = params.get("next") || "/dashboard";
-          router.replace(next);
-        }
-      }
-    }
-  }, [isLoading, pathname, token, user, router]);
-
-  const getPendingAuth = (): PendingAuthSession | null => {
-    if (typeof window === "undefined") return null;
-    try {
-      const raw = sessionStorage.getItem(PENDING_AUTH_KEY);
-      return raw ? JSON.parse(raw) : null;
-    } catch {
-      return null;
-    }
-  };
-
-  const clearPendingAuth = () => {
-    if (typeof window !== "undefined") {
-      sessionStorage.removeItem(PENDING_AUTH_KEY);
-    }
-  };
-
-  const completePasskeyAuth = (
-    pending?: PendingAuthSession
-  ): { mustChangePassword: boolean; error?: string } => {
-    const authData = pending || getPendingAuth();
-    if (!authData || !authData.token || !authData.user) {
-      return { mustChangePassword: false, error: "No pending session found to complete" };
-    }
-
-    setStoredAuth(authData.token, authData.user, authData.expires_at);
-    setToken(authData.token);
-    setUser(authData.user);
-    clearPendingAuth();
-
-    return {
-      mustChangePassword: Boolean(authData.user?.must_change_password),
-    };
-  };
-
-  const login = async (username: string, password: string) => {
-    try {
-      const cleanUsername = username.trim();
-      const res = await fetch(`${API_URL}/api/v1/auth/login`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username: cleanUsername, password }),
-      });
-
-      const contentType = res.headers.get("content-type") || "";
-      let data: any = {};
-      if (contentType.includes("application/json")) {
-        data = await res.json().catch(() => ({}));
-      } else {
-        const text = await res.text().catch(() => "");
-        if (!res.ok) {
-          return { mustChangePassword: false, error: text || `Server error (${res.status})` };
-        }
-      }
-
-      if (!res.ok) {
-        return { mustChangePassword: false, error: data.error || `Login failed (${res.status})` };
-      }
-
-      // Check if user has a passkey configured
-      const userHasPasskey = hasPasskey(cleanUsername);
-
-      if (userHasPasskey) {
-        // Do NOT log the user in yet!
-        // Save pending session data in sessionStorage
-        if (typeof window !== "undefined") {
-          sessionStorage.setItem(
-            PENDING_AUTH_KEY,
-            JSON.stringify({
-              token: data.token,
-              user: data.user,
-              expires_at: data.expires_at,
-              username: cleanUsername,
-            })
-          );
-        }
-        return {
-          mustChangePassword: Boolean(data.user?.must_change_password),
-          requiresPasskey: true,
-        };
-      }
-
-      // No passkey registered, proceed with normal authentication
-      setStoredAuth(data.token, data.user, data.expires_at);
-      setToken(data.token);
-      setUser(data.user);
-      clearPendingAuth();
-
-      return {
-        mustChangePassword: Boolean(data.user?.must_change_password),
-        requiresPasskey: false,
-      };
-    } catch (e) {
-      return { mustChangePassword: false, error: e instanceof Error ? e.message : "Network error" };
-    }
-  };
-
-  const logout = async () => {
-    try {
-      if (token) {
-        await fetch(`${API_URL}/api/v1/auth/logout`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-        }).catch(() => {});
-      }
-    } finally {
-      clearStoredAuth();
-      clearPendingAuth();
-      setToken(null);
-      setUser(null);
-      router.replace("/auth");
-    }
-  };
-
-  const changePassword = async (currentPassword: string, newPassword: string) => {
-    try {
-      const activeToken = token || getStoredToken();
-      if (!activeToken) {
-        return { success: false, error: "Authentication required" };
-      }
-
-      // Try /auth/update-password endpoint first, fallback to /auth/change-password
-      let res = await fetch(`${API_URL}/api/v1/auth/update-password`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${activeToken}`,
-        },
-        body: JSON.stringify({
-          current_password: currentPassword,
-          new_password: newPassword,
-        }),
-      });
-
-      if (res.status === 404) {
-        res = await fetch(`${API_URL}/api/v1/auth/change-password`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${activeToken}`,
-          },
-          body: JSON.stringify({
-            current_password: currentPassword,
-            new_password: newPassword,
-          }),
-        });
-      }
-
-      const contentType = res.headers.get("content-type") || "";
-      let data: any = {};
-      if (contentType.includes("application/json")) {
-        data = await res.json().catch(() => ({}));
-      } else {
-        const text = await res.text().catch(() => "");
-        if (!res.ok) {
-          return { success: false, error: text || `Server error (${res.status})` };
-        }
-      }
-
-      if (!res.ok) {
-        return { success: false, error: data.error || "Failed to update password" };
-      }
-
-      const updated = updateStoredUser({ must_change_password: false });
-      if (updated) {
-        setUser(updated);
-      }
-
-      return { success: true };
-    } catch (e) {
-      return { success: false, error: e instanceof Error ? e.message : "Network error" };
-    }
-  };
-
   return (
-    <AuthContext.Provider
+    <SessionContext.Provider
       value={{
+        accounts,
+        currentAccount,
         user,
-        token,
-        isAuthenticated: Boolean(token && user && !isSessionExpired()),
-        isLoading,
-        login,
-        completePasskeyAuth,
-        getPendingAuth,
-        clearPendingAuth,
-        logout,
-        changePassword,
+        slotIndex,
+        loading,
+        accessError,
+        switchAccount,
+        addAccount,
       }}
     >
-      {children}
-    </AuthContext.Provider>
+      {loading ? (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            minHeight: "100vh",
+            color: "var(--muted)",
+            fontSize: 13,
+          }}
+        >
+          Verifying Edgicode session...
+        </div>
+      ) : accessError && !user ? (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            minHeight: "100vh",
+            padding: 24,
+          }}
+        >
+          <div className="card" style={{ maxWidth: 460, width: "100%", textAlign: "center", padding: 28 }}>
+            <h1 style={{ fontSize: 18, margin: "0 0 8px", color: "#ffffff" }}>
+              Edge Dhibix access unavailable
+            </h1>
+            <p className="muted" style={{ fontSize: 13, margin: "0 0 18px" }}>
+              {accessError}
+            </p>
+            <div style={{ display: "flex", justifyContent: "center", gap: 10, flexWrap: "wrap" }}>
+              {accounts
+                .filter((a) => a.user_id !== currentAccount?.user_id)
+                .map((acc) => (
+                  <button
+                    key={acc.user_id}
+                    type="button"
+                    className="btn secondary"
+                    onClick={() => switchAccount(acc.user_id)}
+                  >
+                    Switch to {acc.email}
+                  </button>
+                ))}
+              <button type="button" className="btn" onClick={addAccount}>
+                Add another account
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : (
+        children
+      )}
+    </SessionContext.Provider>
   );
 }
 
-export function useAuth() {
-  const ctx = useContext(AuthContext);
-  if (!ctx) {
-    throw new Error("useAuth must be used within an AuthProvider");
-  }
+export function useSession() {
+  const ctx = useContext(SessionContext);
+  if (!ctx) throw new Error("useSession must be used within SessionProvider");
   return ctx;
+}
+
+export function useAuth() {
+  return useSession();
+}
+
+export function AuthProvider({ children }: { children: React.ReactNode }) {
+  return <>{children}</>;
 }

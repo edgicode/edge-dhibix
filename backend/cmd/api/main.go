@@ -19,6 +19,7 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
 
+	"github.com/edgicode/server-admin/backend/internal/auth"
 	"github.com/edgicode/server-admin/backend/internal/config"
 	"github.com/edgicode/server-admin/backend/internal/ratelimit"
 	"github.com/edgicode/server-admin/backend/internal/sshbroker"
@@ -94,7 +95,9 @@ type API struct {
 	db     *sql.DB
 	pepper string
 	store  *store.Store
-	cfg    config.Monitoring
+	cfg           config.Monitoring
+	authCfg       config.CentralAuth
+	authenticator *auth.Authenticator
 	// adminToken guards dashboard routes when set (ADMIN_API_TOKEN). Only its
 	// peppered hash is compared, in constant time.
 	adminToken     string
@@ -151,7 +154,29 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	api := &API{db: db, pepper: os.Getenv("AGENT_TOKEN_PEPPER"), store: &store.Store{DB: db}, cfg: cfg}
+	authCfg, err := config.CentralAuthFromEnv(nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+	keySet := auth.NewKeySet(authCfg.JWKSURL)
+	authenticator := auth.NewAuthenticator(
+		keySet,
+		authCfg.EdgicodeServerURL,
+		authCfg.JWTIssuer,
+		authCfg.OAuthIntrospectURL,
+		authCfg.OAuthIntrospectClientID,
+		authCfg.OAuthIntrospectClientSecret,
+		authCfg.OAuthAudiences,
+		authCfg.OAuthRequireIntrospection,
+	)
+	api := &API{
+		db:            db,
+		pepper:        os.Getenv("AGENT_TOKEN_PEPPER"),
+		store:         &store.Store{DB: db},
+		cfg:           cfg,
+		authCfg:       authCfg,
+		authenticator: authenticator,
+	}
 	if api.pepper == "" {
 		log.Fatal("AGENT_TOKEN_PEPPER is required")
 	}
@@ -168,7 +193,7 @@ func main() {
 		}
 		api.adminToken, api.adminTokenHash = t, api.hashToken(t)
 	} else {
-		log.Printf("WARNING: ADMIN_API_TOKEN is not set; dashboard API routes are unauthenticated. Set it in production.")
+		log.Printf("INFO: ADMIN_API_TOKEN is not set; dashboard API routes require Edgicode Central authentication.")
 	}
 	// Ensure migrations are applied on start
 	applied, err := migrations.Apply(ctx, db)
@@ -249,16 +274,10 @@ func (a *API) routes() http.Handler {
 		// Prometheus HTTP service discovery (scrape token or admin).
 		r.With(timeout).Get("/observability/prometheus/targets", a.prometheusSD)
 
-		// Public authentication routes
-		r.With(timeout).Post("/auth/login", a.login)
-
-		// Authenticated auth routes & users roster
+		// Authenticated auth routes & users roster (backed by Edgicode Central)
 		r.Group(func(r chi.Router) {
 			r.Use(timeout, a.requireAdmin)
 			r.Get("/auth/me", a.authMe)
-			r.Post("/auth/change-password", a.changePassword)
-			r.Post("/auth/update-password", a.changePassword)
-			r.Post("/auth/logout", a.logout)
 			r.Get("/users", a.listUsers)
 			r.Post("/users", a.createUser)
 			r.Get("/users/{id}", a.getUser)
@@ -314,7 +333,9 @@ func (a *API) cors(next http.Handler) http.Handler {
 		allow := false
 		if origin != "" {
 			if len(allowed) == 0 || (len(allowed) == 1 && strings.TrimSpace(allowed[0]) == "") {
-				if strings.HasPrefix(origin, "http://localhost:") || strings.HasPrefix(origin, "http://127.0.0.1:") {
+				if origin == "https://dhibix.edgicode.com" ||
+					strings.HasPrefix(origin, "http://localhost:") ||
+					strings.HasPrefix(origin, "http://127.0.0.1:") {
 					allow = true
 				}
 			} else {
@@ -332,8 +353,8 @@ func (a *API) cors(next http.Handler) http.Handler {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Vary", "Origin")
 			w.Header().Set("Access-Control-Allow-Credentials", "true")
-			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Agent-Token, X-Server-ID, X-Auth-Token, Idempotency-Key")
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Accept, Authorization, Content-Type, X-Account-Context, X-Agent-Token, X-Server-ID, X-Auth-Token, Idempotency-Key")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 		}
 
 		if r.Method == http.MethodOptions {

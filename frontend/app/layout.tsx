@@ -1,12 +1,11 @@
 import type { Metadata } from "next";
-import { AuthProvider } from "../components/auth-guard";
 import "@xterm/xterm/css/xterm.css";
 import "./globals.css";
 
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "Edgicode Server Admin",
+  title: "Edge Dhibix",
   description: "Centralized infrastructure management",
   icons: {
     icon: [
@@ -26,9 +25,7 @@ export default function RootLayout({
 }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en">
-      <body>
-        <AuthProvider>{children}</AuthProvider>
-      </body>
+      <body>{children}</body>
     </html>
   );
 }

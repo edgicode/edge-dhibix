@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import Link from "next/link";
+import { TabLink } from "../tab-link";
 import { Key, Cpu, Download } from "lucide-react";
 import { AgentTokenButton } from "../agent-token-button";
 import { ConfirmDialog, ConfirmSpec, ErrorBanner, NoticeBanner, useAgentData } from "./admin-ui";
@@ -43,9 +43,9 @@ export function AgentManager({ serverId }: { serverId: string }) {
             </h2>
             <div className="muted mono" style={{ fontSize: 13, marginTop: 4 }}>{server.data?.agent_version || "unknown"}</div>
           </div>
-          <Link href={`/servers/${encodeURIComponent(serverId)}/settings/agent/updates`} className="btn secondary">
+          <TabLink href={`/servers/${encodeURIComponent(serverId)}/settings/agent/updates`} className="btn secondary">
             Releases &amp; updates
-          </Link>
+          </TabLink>
         </div>
       </div>
 

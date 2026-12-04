@@ -1,18 +1,41 @@
-import { getStoredToken, clearStoredAuth } from "./auth";
-export const API_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080").replace(/\/$/, "");
+import { getTabContextToken } from "./session";
+import type { User } from "./auth";
+
+export const API_URL = (process.env.NEXT_PUBLIC_API_URL || "https://dhibix-api.edgicode.com").replace(/\/$/, "");
+
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+function buildAuthHeaders(extra?: HeadersInit): Record<string, string> {
+  const token = typeof window !== "undefined" ? getTabContextToken() : null;
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+    ...(extra as Record<string, string>),
+  };
+  if (token && !headers["X-Account-Context"]) {
+    headers["X-Account-Context"] = token;
+  }
+  return headers;
+}
+
 export type ServerStatus = "pending" | "online" | "stale" | "offline" | "disconnected";
 export type Server = { id:string; name:string; kind:string; host:string; os:string; status:ServerStatus|string; last_seen?:string; created_at:string; hostname?:string; kernel?:string; arch?:string; cpu_model?:string; logical_cores?:number; memory_total_bytes?:number; boot_time?:string; agent_version?:string; last_collected_at?:string; heartbeat_age_seconds?:number; agent_disconnected?:boolean; in_maintenance?:boolean };
+
 export async function api<T>(path:string, init?:RequestInit):Promise<T> {
-  const token = typeof window !== "undefined" ? getStoredToken() : null;
-  const headers: Record<string, string> = {
+  const headers = buildAuthHeaders({
     "Content-Type": "application/json",
     ...(init?.headers as Record<string, string>),
-  };
-  if (token) {
-    headers["Authorization"] = `Bearer ${token}`;
-  }
+  });
+
   const res = await fetch(`${API_URL}/api/v1${path}`, {
     ...init,
+    credentials: "include",
     headers,
     cache: "no-store",
   });
@@ -30,51 +53,57 @@ export async function api<T>(path:string, init?:RequestInit):Promise<T> {
     } catch {
       // ignore parse failure
     }
-    if (res.status === 401 && typeof window !== "undefined" && !path.startsWith("/auth/login")) {
-      clearStoredAuth();
-      const current = window.location.pathname + window.location.search;
-      if (!current.startsWith("/auth")) {
-        window.location.href = `/auth?next=${encodeURIComponent(current)}`;
-      }
+    if (res.status === 401 && typeof window !== "undefined") {
+      window.dispatchEvent(new Event("edgicode:auth-expired"));
     }
-    throw new Error(errorMsg);
+    throw new ApiError(res.status, errorMsg);
   }
   if (res.status === 204) return undefined as T;
   return res.json();
 }
 
+export async function fetchDhibixMe(): Promise<User> {
+  const res = await api<{ user: User }>("/auth/me");
+  return res.user;
+}
+
 export type AdminUser = {
   id: string;
+  central_user_id?: string | null;
   username: string;
   email: string;
+  display_name?: string;
   given_name: string;
   surname: string;
   role: string;
-  must_change_password: boolean;
+  active: boolean;
   created_at: string;
 };
 
 export type CreateUserPayload = {
-  username: string;
+  central_user_id?: string | null;
+  username?: string;
   email: string;
+  display_name?: string;
   given_name?: string;
   surname?: string;
   role?: string;
-  password?: string;
-  must_change_password?: boolean;
+  active?: boolean;
 };
 
 export const listUsers = () => api<AdminUser[]>("/users");
 export const createUser = (u: CreateUserPayload) =>
   api<AdminUser>("/users", { method: "POST", body: JSON.stringify(u) });
+
 export type UpdateUserPayload = {
+  central_user_id?: string | null;
   username?: string;
   email?: string;
+  display_name?: string;
   given_name?: string;
   surname?: string;
   role?: string;
-  password?: string;
-  must_change_password?: boolean;
+  active?: boolean;
 };
 
 export const getUser = (id: string) => api<AdminUser>("/users/" + encodeURIComponent(id));
@@ -661,8 +690,11 @@ export const dr = {
   finish: (runId:string, status:"passed"|"failed"|"aborted", notes = "") => api<RecoveryRun>(`/disaster-recovery/runs/${runId}/finish`, j({ status, notes })),
   /** Downloads the Markdown report (not JSON, so it bypasses api()). */
   exportRun: async (runId:string) => {
-    const token = typeof window !== "undefined" ? getStoredToken() : null;
-    const res = await fetch(`${API_URL}/api/v1/disaster-recovery/runs/${runId}/export`, { headers: token ? { Authorization: `Bearer ${token}` } : {}, cache: "no-store" });
+    const res = await fetch(`${API_URL}/api/v1/disaster-recovery/runs/${runId}/export`, {
+      credentials: "include",
+      headers: buildAuthHeaders(),
+      cache: "no-store",
+    });
     if (!res.ok) throw new Error(`Export failed (${res.status})`);
     return res.text();
   },
@@ -795,8 +827,10 @@ export const fleet = {
 };
 export async function downloadAuditExport(format:"csv"|"json", q:{ server_id?:string; action_prefix?:string } = {}) {
   const u = new URLSearchParams({ format }); if (q.server_id) u.set("server_id", q.server_id); if (q.action_prefix) u.set("action_prefix", q.action_prefix);
-  const token = getStoredToken();
-  const res = await fetch(`${API_URL}/api/v1/audit/export?${u}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  const res = await fetch(`${API_URL}/api/v1/audit/export?${u}`, {
+    credentials: "include",
+    headers: buildAuthHeaders(),
+  });
   if (!res.ok) throw new Error(`Export failed (${res.status})`);
   const blob = await res.blob(); const a = document.createElement("a");
   a.href = URL.createObjectURL(blob); a.download = `activity-${new Date().toISOString().slice(0,19).replace(/[:T]/g,"")}.${format}`; a.click(); URL.revokeObjectURL(a.href);

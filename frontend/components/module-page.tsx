@@ -1,11 +1,11 @@
-import Link from "next/link";
 import { Shell } from "./shell";
+import { TabLink } from "./tab-link";
 
 export function ModulePage({ serverId, title, children }: { serverId: string; title: string; children?: React.ReactNode }) {
   return (
     <Shell>
       <main className="content">
-        <Link href={`/servers/${serverId}/overview`} className="muted back-link">← Server overview</Link>
+        <TabLink href={`/servers/${serverId}/overview`} className="muted back-link">← Server overview</TabLink>
         <h1 className="page-title" style={{ textTransform: "capitalize" }}>{title}</h1>
         {children ?? (
           <div className="card">

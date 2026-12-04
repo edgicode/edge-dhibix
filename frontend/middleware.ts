@@ -1,60 +1,26 @@
-import { NextResponse } from "next/server";
-import type { NextRequest } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 
-export function middleware(request: NextRequest) {
-  const { pathname, search } = request.nextUrl;
-
-  // Static assets and internal next paths are always allowed
-  if (
-    pathname.startsWith("/_next") ||
-    pathname.startsWith("/api") ||
-    pathname === "/favicon.ico" ||
-    pathname.includes(".")
-  ) {
-    return NextResponse.next();
+/**
+ * Per-tab multi-account routing: every Edge Dhibix page lives under /u/:index.
+ * Unprefixed app routes (like /, /dashboard, /servers) redirect to /u/0/...
+ */
+export function middleware(req: NextRequest) {
+  const { pathname, search } = req.nextUrl;
+  const match = pathname.match(/^\/u\/(\d{1,2})(?:\/.*)?$/);
+  if (!match) {
+    const target = req.nextUrl.clone();
+    target.pathname = `/u/0${pathname === "/" ? "" : pathname}`;
+    target.search = search;
+    const res = NextResponse.redirect(target, 307);
+    res.headers.set("Cache-Control", "private, no-store");
+    return res;
   }
 
-  const token = request.cookies.get("server_admin_token")?.value;
-
-  // Root redirect
-  if (pathname === "/") {
-    if (!token) {
-      return NextResponse.redirect(new URL("/auth", request.url));
-    }
-    return NextResponse.redirect(new URL("/dashboard", request.url));
-  }
-
-  // Public authentication paths
-  if (
-    pathname === "/auth" ||
-    pathname === "/auth/passkey" ||
-    pathname === "/auth/update-password" ||
-    pathname === "/auth/change-password" ||
-    pathname === "/update-password" ||
-    pathname === "/change-password"
-  ) {
-    return NextResponse.next();
-  }
-
-  // All other pages require authentication
-  if (!token) {
-    const fullPath = pathname + search;
-    const authUrl = new URL("/auth", request.url);
-    authUrl.searchParams.set("next", fullPath);
-    return NextResponse.redirect(authUrl);
-  }
-
-  return NextResponse.next();
+  const response = NextResponse.next();
+  response.headers.set("Cache-Control", "private, no-store");
+  return response;
 }
 
 export const config = {
-  matcher: [
-    /*
-     * Match all request paths except for static files:
-     * - _next/static (static files)
-     * - _next/image (image optimization files)
-     * - favicon.ico (favicon file)
-     */
-    "/((?!_next/static|_next/image|favicon.ico).*)",
-  ],
+  matcher: ["/((?!api/|oauth/|\\.well-known/|_next/|.*\\.[a-zA-Z0-9]+$).*)"],
 };

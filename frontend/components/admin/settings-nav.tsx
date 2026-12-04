@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import Link from "next/link";
+import { TabLink } from "../tab-link";
 import { Download } from "lucide-react";
 
 export function SettingsNav({
@@ -21,7 +21,7 @@ export function SettingsNav({
         const active = activeTab === t.key;
         const Icon = t.icon;
         return (
-          <Link
+          <TabLink
             key={t.key}
             href={t.href}
             role="tab"
@@ -45,7 +45,7 @@ export function SettingsNav({
           >
             <Icon size={14} />
             <span>{t.label}</span>
-          </Link>
+          </TabLink>
         );
       })}
     </nav>

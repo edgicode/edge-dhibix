@@ -1,10 +1,13 @@
-// Package config reads monitoring-related settings from the environment.
+// Package config reads monitoring and authentication settings from the environment.
 package config
 
 import (
+	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -31,6 +34,18 @@ type Monitoring struct {
 	AuthFailureBurst   int
 }
 
+// CentralAuth holds Edgicode Central identity and OAuth verification settings.
+type CentralAuth struct {
+	EdgicodeServerURL           string
+	JWKSURL                     string
+	JWTIssuer                   string
+	OAuthIntrospectURL          string
+	OAuthIntrospectClientID     string
+	OAuthIntrospectClientSecret string
+	OAuthAudiences              []string
+	OAuthRequireIntrospection   bool
+}
+
 // Defaults match the documented recommendation (90s / 5m).
 func Defaults() Monitoring {
 	return Monitoring{
@@ -44,6 +59,76 @@ func Defaults() Monitoring {
 		AuthFailuresPerMin:  10,
 		AuthFailureBurst:    20,
 	}
+}
+
+func envOrLookup(lookup func(string) (string, bool), key, fallback string) string {
+	if v, ok := lookup(key); ok {
+		if trimmed := strings.TrimSpace(v); trimmed != "" {
+			return trimmed
+		}
+	}
+	return fallback
+}
+
+func parseBool(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
+}
+
+// CentralAuthFromEnv loads Edgicode Central authentication configuration from the environment.
+func CentralAuthFromEnv(lookup func(string) (string, bool)) (CentralAuth, error) {
+	if lookup == nil {
+		lookup = os.LookupEnv
+	}
+	serverURL := strings.TrimRight(envOrLookup(lookup, "EDGICODE_SERVER_URL", "https://server.edgicode.com"), "/")
+	jwksURL := envOrLookup(lookup, "JWKS_URL", serverURL+"/api/v1/oauth/jwks")
+	introspectURL := envOrLookup(lookup, "OAUTH_INTROSPECT_URL", serverURL+"/api/v1/oauth/introspect")
+	audRaw := envOrLookup(lookup, "OAUTH_AUDIENCE", envOrLookup(lookup, "JWT_AUDIENCE", "https://dhibix-api.edgicode.com,dhibix-api.edgicode.com"))
+
+	var audiences []string
+	for _, item := range strings.Split(audRaw, ",") {
+		if clean := strings.TrimRight(strings.TrimSpace(item), "/"); clean != "" {
+			audiences = append(audiences, clean)
+		}
+	}
+	if len(audiences) == 0 {
+		audiences = []string{"https://dhibix-api.edgicode.com", "dhibix-api.edgicode.com"}
+	}
+
+	reqRaw, _ := lookup("OAUTH_REQUIRE_INTROSPECTION")
+	cID, _ := lookup("OAUTH_INTROSPECT_CLIENT_ID")
+	cSec, _ := lookup("OAUTH_INTROSPECT_CLIENT_SECRET")
+
+	c := CentralAuth{
+		EdgicodeServerURL:           serverURL,
+		JWKSURL:                     jwksURL,
+		JWTIssuer:                   envOrLookup(lookup, "JWT_ISSUER", serverURL),
+		OAuthIntrospectURL:          introspectURL,
+		OAuthIntrospectClientID:     strings.TrimSpace(cID),
+		OAuthIntrospectClientSecret: strings.TrimSpace(cSec),
+		OAuthAudiences:              audiences,
+		OAuthRequireIntrospection:   parseBool(reqRaw),
+	}
+
+	for name, value := range map[string]string{
+		"EDGICODE_SERVER_URL":  c.EdgicodeServerURL,
+		"JWKS_URL":             c.JWKSURL,
+		"OAUTH_INTROSPECT_URL": c.OAuthIntrospectURL,
+	} {
+		u, err := url.Parse(value)
+		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil {
+			return c, errors.New(name + " must be a valid absolute URL")
+		}
+		envVal, _ := lookup("APP_ENV")
+		if strings.EqualFold(strings.TrimSpace(envVal), "production") && u.Scheme != "https" {
+			return c, errors.New(name + " must use HTTPS in production")
+		}
+	}
+	return c, nil
 }
 
 // FromEnv loads overrides. lookup is os.LookupEnv in production.
