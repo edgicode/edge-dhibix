@@ -46,6 +46,20 @@ type CentralAuth struct {
 	OAuthRequireIntrospection   bool
 }
 
+// M2M holds Edgicode Central service-to-service (M2M) configuration.
+type M2M struct {
+	EdgicodeServerURL string
+	ServiceID         string
+	KeyID             string
+	Algorithm         string
+	PrivateKey        string
+	JWKSURL           string
+	PublicKeyURL      string
+	Issuer            string
+	Audiences         []string
+	CentralPublicKey  string
+}
+
 // Defaults match the documented recommendation (90s / 5m).
 func Defaults() Monitoring {
 	return Monitoring{
@@ -125,6 +139,65 @@ func CentralAuthFromEnv(lookup func(string) (string, bool)) (CentralAuth, error)
 		}
 		envVal, _ := lookup("APP_ENV")
 		if strings.EqualFold(strings.TrimSpace(envVal), "production") && u.Scheme != "https" {
+			return c, errors.New(name + " must use HTTPS in production")
+		}
+	}
+	return c, nil
+}
+
+// M2MFromEnv loads Edgicode Central M2M configuration from the environment.
+func M2MFromEnv(lookup func(string) (string, bool)) (M2M, error) {
+	if lookup == nil {
+		lookup = os.LookupEnv
+	}
+	serverURL := strings.TrimRight(envOrLookup(lookup, "EDGICODE_SERVER_URL", "https://server.edgicode.com"), "/")
+	serviceID := envOrLookup(lookup, "M2M_SERVICE_ID", "edge-dhibix")
+	jwksURL := envOrLookup(lookup, "M2M_JWKS_URL", serverURL+"/api/v1/m2m/jwks.json")
+	pubKeyURL := envOrLookup(lookup, "M2M_PUBLIC_KEY_URL", serverURL+"/api/v1/m2m/public-key")
+	issuer := strings.TrimRight(envOrLookup(lookup, "M2M_ISSUER", envOrLookup(lookup, "JWT_ISSUER", serverURL)), "/")
+
+	var audiences []string
+	if raw, ok := lookup("M2M_AUDIENCE"); ok && strings.TrimSpace(raw) != "" {
+		for _, item := range strings.Split(raw, ",") {
+			if clean := strings.TrimRight(strings.TrimSpace(item), "/"); clean != "" {
+				audiences = append(audiences, clean)
+			}
+		}
+	} else if svcEnv, ok := lookup("M2M_SERVICE_ID"); ok && strings.TrimSpace(svcEnv) != "" {
+		audiences = []string{strings.TrimSpace(svcEnv)}
+	} else {
+		audiences = []string{"edge-dhibix", "dhibix-api.edgicode.com", "https://dhibix-api.edgicode.com"}
+	}
+
+	keyID, _ := lookup("M2M_KEY_ID")
+	privKey, _ := lookup("M2M_PRIVATE_KEY")
+	centralPub := envOrLookup(lookup, "M2M_CENTRAL_PUBLIC_KEY", envOrLookup(lookup, "CENTRAL_M2M_PUBLIC_KEY", ""))
+
+	c := M2M{
+		EdgicodeServerURL: serverURL,
+		ServiceID:         serviceID,
+		KeyID:             strings.TrimSpace(keyID),
+		Algorithm:         envOrLookup(lookup, "M2M_ALGORITHM", "RS256"),
+		PrivateKey:        strings.TrimSpace(privKey),
+		JWKSURL:           jwksURL,
+		PublicKeyURL:      pubKeyURL,
+		Issuer:            issuer,
+		Audiences:         audiences,
+		CentralPublicKey:  centralPub,
+	}
+
+	envVal, _ := lookup("APP_ENV")
+	isProd := strings.EqualFold(strings.TrimSpace(envVal), "production")
+	for name, value := range map[string]string{
+		"EDGICODE_SERVER_URL": c.EdgicodeServerURL,
+		"M2M_JWKS_URL":        c.JWKSURL,
+		"M2M_PUBLIC_KEY_URL":  c.PublicKeyURL,
+	} {
+		u, err := url.Parse(value)
+		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil {
+			return c, errors.New(name + " must be a valid absolute URL")
+		}
+		if isProd && u.Scheme != "https" {
 			return c, errors.New(name + " must use HTTPS in production")
 		}
 	}

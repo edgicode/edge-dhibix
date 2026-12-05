@@ -57,3 +57,22 @@ func TestCentralAuthDefaultsAndValidation(t *testing.T) {
 		t.Fatal("expected error for HTTP server URL in production")
 	}
 }
+
+func TestM2MDefaultsAndValidation(t *testing.T) {
+	c, err := M2MFromEnv(env(nil))
+	if err != nil {
+		t.Fatalf("M2MFromEnv defaults failed: %v", err)
+	}
+	if c.ServiceID != "edge-dhibix" || c.JWKSURL != "https://server.edgicode.com/api/v1/m2m/jwks.json" {
+		t.Fatalf("unexpected M2M defaults: %+v", c)
+	}
+	if len(c.Audiences) != 3 || c.Audiences[0] != "edge-dhibix" {
+		t.Fatalf("unexpected M2M audiences: %v", c.Audiences)
+	}
+	if _, err := M2MFromEnv(env(map[string]string{
+		"APP_ENV":      "production",
+		"M2M_JWKS_URL": "http://server.edgicode.com/api/v1/m2m/jwks.json",
+	})); err == nil {
+		t.Fatal("expected error for HTTP M2M_JWKS_URL in production")
+	}
+}

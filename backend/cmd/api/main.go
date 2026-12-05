@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/subtle"
 	"database/sql"
@@ -21,6 +23,7 @@ import (
 
 	"github.com/edgicode/edge-dhibix/backend/internal/auth"
 	"github.com/edgicode/edge-dhibix/backend/internal/config"
+	"github.com/edgicode/edge-dhibix/backend/internal/m2m"
 	"github.com/edgicode/edge-dhibix/backend/internal/ratelimit"
 	"github.com/edgicode/edge-dhibix/backend/internal/sshbroker"
 	"github.com/edgicode/edge-dhibix/backend/internal/status"
@@ -92,12 +95,16 @@ func (a *API) scanServer(row rowScanner) (Server, error) {
 }
 
 type API struct {
-	db     *sql.DB
-	pepper string
-	store  *store.Store
+	db            *sql.DB
+	pepper        string
+	store         *store.Store
 	cfg           config.Monitoring
 	authCfg       config.CentralAuth
 	authenticator *auth.Authenticator
+	m2mCfg        config.M2M
+	m2mVerifier   *m2m.CentralVerifier
+	m2mClient     *m2m.Client
+	startedAt     time.Time
 	// adminToken guards dashboard routes when set (ADMIN_API_TOKEN). Only its
 	// peppered hash is compared, in constant time.
 	adminToken     string
@@ -169,6 +176,34 @@ func main() {
 		authCfg.OAuthAudiences,
 		authCfg.OAuthRequireIntrospection,
 	)
+	m2mCfg, err := config.M2MFromEnv(nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+	m2mVerifier := m2m.NewCentralVerifier(m2m.CentralVerifierConfig{
+		JWKSURL:            m2mCfg.JWKSURL,
+		PublicKeyURL:       m2mCfg.PublicKeyURL,
+		StaticPublicKeyPEM: m2mCfg.CentralPublicKey,
+		AllowedIssuers:     []string{m2mCfg.Issuer, authCfg.JWTIssuer, authCfg.EdgicodeServerURL},
+		AllowedAudiences:   m2mCfg.Audiences,
+		CacheTTL:           time.Hour,
+	})
+	var m2mRSAPriv *rsa.PrivateKey
+	var m2mEdPriv ed25519.PrivateKey
+	if strings.TrimSpace(m2mCfg.PrivateKey) != "" {
+		m2mRSAPriv, m2mEdPriv, err = m2m.ParsePrivateKey(m2mCfg.PrivateKey)
+		if err != nil {
+			log.Fatalf("invalid M2M_PRIVATE_KEY: %v", err)
+		}
+	}
+	m2mClient := m2m.NewClient(m2m.Config{
+		ServerBaseURL: m2mCfg.EdgicodeServerURL,
+		ServiceID:     m2mCfg.ServiceID,
+		KeyID:         m2mCfg.KeyID,
+		Algorithm:     m2mCfg.Algorithm,
+		RSAPrivateKey: m2mRSAPriv,
+		PrivateKey:    m2mEdPriv,
+	})
 	api := &API{
 		db:            db,
 		pepper:        os.Getenv("AGENT_TOKEN_PEPPER"),
@@ -176,6 +211,10 @@ func main() {
 		cfg:           cfg,
 		authCfg:       authCfg,
 		authenticator: authenticator,
+		m2mCfg:        m2mCfg,
+		m2mVerifier:   m2mVerifier,
+		m2mClient:     m2mClient,
+		startedAt:     time.Now().UTC(),
 	}
 	if api.pepper == "" {
 		log.Fatal("AGENT_TOKEN_PEPPER is required")
@@ -274,6 +313,13 @@ func (a *API) routes() http.Handler {
 
 		// Prometheus HTTP service discovery (scrape token or admin).
 		r.With(timeout).Get("/observability/prometheus/targets", a.prometheusSD)
+
+		// Service-to-service (M2M) endpoints authenticated via Edgicode Central RS256 tokens.
+		r.With(timeout).Get("/m2m", a.m2mMetrics)
+		r.With(timeout).Get("/m2m/metrics", a.m2mMetrics)
+		r.With(timeout).Get("/m2m/health", a.m2mHealth)
+		r.With(timeout).Post("/m2m", a.m2mQuery)
+		r.With(timeout).Post("/m2m/query", a.m2mQuery)
 
 		// Authenticated auth routes & users roster (backed by Edgicode Central)
 		r.Group(func(r chi.Router) {
