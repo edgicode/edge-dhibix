@@ -24,10 +24,10 @@ import (
 )
 
 // Version is overridable at build time with -ldflags "-X main.Version=...".
-var Version = "0.6.0"
+var Version = "0.7.0"
 
 // VersionCode is the monotonic integer build number incremented on each release.
-const VersionCode = 2
+const VersionCode = 3
 
 // SchemaVersion of the structured telemetry payload understood by the API.
 const SchemaVersion = 2

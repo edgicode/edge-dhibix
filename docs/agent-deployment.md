@@ -19,7 +19,7 @@ This document describes the centralized build, release, and multi-server deploym
                                  │
                                  ▼
 ┌─────────────────────────────────────────────────────────────────┐
-│                    GitHub Releases (Assets)                     │
+│   GitHub Releases + Cloudflare R2 (cdn.edgicode.com/dhibix)     │
 │  - edgicode-agent-linux-amd64                                   │
 │  - edgicode-agent-linux-arm64                                   │
 │  - checksums.txt                                                │
@@ -74,8 +74,7 @@ The `release-agent.yml` workflow will automatically trigger, build static binari
 On any clean or newly provisioned Linux server (Hetzner, AWS, DigitalOcean, etc.), run as root:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/mood810/edge-dhibix/main/scripts/install-agent.sh | sudo \
-  GITHUB_TOKEN="ghp_your_github_token" \
+curl -fsSL https://cdn.edgicode.com/dhibix/downloads/agent/install.sh | sudo \
   SERVER_ID="srv_your_unique_server_id" \
   AGENT_TOKEN="agt_your_agent_secret_token" \
   SERVER_API_URL="https://dhibix-api.edgicode.com" \
@@ -98,15 +97,13 @@ curl -fsSL https://raw.githubusercontent.com/mood810/edge-dhibix/main/scripts/in
 When you publish a new version of the agent, update any server with one command:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/mood810/edge-dhibix/main/scripts/update-agent.sh | sudo \
-  GITHUB_TOKEN="ghp_your_github_token" \
+curl -fsSL https://cdn.edgicode.com/dhibix/downloads/agent/update.sh | sudo \
   bash
 ```
 
 To pin to a specific version instead of `latest`:
 ```bash
-curl -fsSL https://raw.githubusercontent.com/mood810/edge-dhibix/main/scripts/update-agent.sh | sudo \
-  GITHUB_TOKEN="ghp_your_github_token" \
+curl -fsSL https://cdn.edgicode.com/dhibix/downloads/agent/update.sh | sudo \
   VERSION="v0.5.2" \
   bash
 ```
@@ -139,3 +136,21 @@ For existing repos like `mood810/mail`:
    git commit -m "chore: remove agent code and deploy workflows in favor of centralized binary releases"
    git push origin main
    ```
+
+
+---
+
+## Public CDN Distribution (Cloudflare R2)
+
+Agent binaries are published to the public Cloudflare R2 bucket `dhibix`, served at
+`https://cdn.edgicode.com/dhibix/downloads/agent/`. Servers never need a GitHub token.
+
+| URL | Contents |
+| :--- | :--- |
+| `/install.sh` | One-line installer |
+| `/update.sh` | In-place updater with rollback |
+| `/releases/<tag>/` | Immutable binaries, `checksums.txt`, `VERSION` |
+| `/releases/latest/` | Latest stable release (moving alias) |
+
+Required GitHub Actions secrets: `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`
+(an R2 API token with Object Read & Write on the `dhibix` bucket).

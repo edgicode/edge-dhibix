@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version tag (e.g. v0.6.0)'
+        description: 'Release version tag (e.g. v0.7.0)'
         required: true
-        default: 'v0.6.0'
+        default: 'v0.7.0'
 
 permissions:
   contents: write
@@ -67,6 +67,7 @@ jobs:
         working-directory: dist
         run: |
           sha256sum edgicode-agent-linux-amd64 edgicode-agent-linux-arm64 > checksums.txt
+          echo "${{ steps.vars.outputs.tag }}" > VERSION
           cat checksums.txt
 
       - name: Publish GitHub Release
@@ -80,3 +81,37 @@ jobs:
             dist/checksums.txt \
             --title "Edge Dhibix Agent Release ${TAG}" \
             --generate-notes
+
+      - name: Publish to Cloudflare R2 (cdn.edgicode.com)
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: dhibix
+          TAG: ${{ steps.vars.outputs.tag }}
+        run: |
+          set -euo pipefail
+          ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          PREFIX="s3://${R2_BUCKET}/downloads/agent"
+          FILES="edgicode-agent-linux-amd64 edgicode-agent-linux-arm64 checksums.txt VERSION"
+
+          # Immutable versioned copy
+          for f in $FILES; do
+            aws s3 cp "dist/$f" "${PREFIX}/releases/${TAG}/$f" --endpoint-url "$ENDPOINT" \
+              --cache-control "public, max-age=31536000, immutable"
+          done
+
+          # Moving "latest" alias (skip for prerelease-style tags such as v1.0.0-rc1)
+          if [[ "$TAG" != *-* ]]; then
+            for f in $FILES; do
+              aws s3 cp "dist/$f" "${PREFIX}/releases/latest/$f" --endpoint-url "$ENDPOINT" \
+                --cache-control "public, max-age=300"
+            done
+          fi
+
+          # Installer scripts
+          aws s3 cp scripts/install-agent.sh "${PREFIX}/install.sh" --endpoint-url "$ENDPOINT" \
+            --content-type "text/x-shellscript" --cache-control "public, max-age=300"
+          aws s3 cp scripts/update-agent.sh "${PREFIX}/update.sh" --endpoint-url "$ENDPOINT" \
+            --content-type "text/x-shellscript" --cache-control "public, max-age=300"

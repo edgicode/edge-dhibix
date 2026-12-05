@@ -2,8 +2,7 @@
 # ==============================================================================
 # Edge Dhibix Agent One-Line Installer
 # Usage:
-#   curl -fsSL https://.../install-agent.sh | sudo \
-#     GITHUB_TOKEN="ghp_xxx" \
+#   curl -fsSL https://cdn.edgicode.com/dhibix/downloads/agent/install.sh | sudo \
 #     SERVER_ID="srv_..." \
 #     AGENT_TOKEN="agt_..." \
 #     [SERVER_API_URL="https://dhibix-api.edgicode.com"] \
@@ -21,16 +20,15 @@ fi
 MISSING=0
 [ -n "${SERVER_ID:-}" ]   || { echo "[-] Missing required variable: SERVER_ID" >&2; MISSING=1; }
 [ -n "${AGENT_TOKEN:-}" ] || { echo "[-] Missing required variable: AGENT_TOKEN" >&2; MISSING=1; }
-[ -n "${GITHUB_TOKEN:-}" ] || { echo "[-] Missing required variable: GITHUB_TOKEN (needed for private repo release download)" >&2; MISSING=1; }
 
 if [ "$MISSING" -ne 0 ]; then
   echo "" >&2
   echo "Usage:" >&2
-  echo "  curl -fsSL ... | sudo GITHUB_TOKEN=\"...\" SERVER_ID=\"...\" AGENT_TOKEN=\"...\" bash" >&2
+  echo "  curl -fsSL https://cdn.edgicode.com/dhibix/downloads/agent/install.sh | sudo SERVER_ID=\"...\" AGENT_TOKEN=\"...\" bash" >&2
   exit 1
 fi
 
-REPO="mood810/edge-dhibix"
+CDN_BASE_URL="${CDN_BASE_URL:-https://cdn.edgicode.com/dhibix/downloads/agent}"
 SERVER_API_URL="${SERVER_API_URL:-https://dhibix-api.edgicode.com}"
 REPORT_INTERVAL="${REPORT_INTERVAL:-30s}"
 VERSION="${VERSION:-latest}"
@@ -42,6 +40,7 @@ echo "Target Server ID:   ${SERVER_ID}"
 echo "Server API URL:     ${SERVER_API_URL}"
 echo "Report Interval:    ${REPORT_INTERVAL}"
 echo "Release Target:     ${VERSION}"
+echo "Download Source:    ${CDN_BASE_URL}"
 echo "============================================================"
 
 # 3. Detect machine architecture
@@ -61,64 +60,35 @@ esac
 BINARY_NAME="edgicode-agent-linux-${ARCH}"
 echo "[+] Detected architecture: linux/${ARCH} (${BINARY_NAME})"
 
-# 4. Resolve GitHub Release & Asset URL
+# 4. Resolve release location on the CDN
 TMP_DIR="$(mktemp -d -t edgicode-install-XXXXXX)"
 cleanup() {
   rm -rf "${TMP_DIR}"
 }
 trap cleanup EXIT
 
-echo "[+] Querying release metadata from GitHub..."
-if [ "${VERSION}" = "latest" ]; then
-  RELEASE_API_URL="https://api.github.com/repos/${REPO}/releases/latest"
-else
-  RELEASE_API_URL="https://api.github.com/repos/${REPO}/releases/tags/${VERSION}"
+RELEASE_URL="${CDN_BASE_URL}/releases/${VERSION}"
+TAG_NAME="${VERSION}"
+if curl -fsSL "${RELEASE_URL}/VERSION" -o "${TMP_DIR}/VERSION" 2>/dev/null; then
+  TAG_NAME="$(tr -d '[:space:]' < "${TMP_DIR}/VERSION")"
 fi
-
-RELEASE_JSON="${TMP_DIR}/release.json"
-curl -fsSL \
-  -H "Authorization: Bearer ${GITHUB_TOKEN}" \
-  -H "Accept: application/vnd.github+json" \
-  "${RELEASE_API_URL}" -o "${RELEASE_JSON}"
-
-TAG_NAME="$(grep -m1 '"tag_name":' "${RELEASE_JSON}" | cut -d'"' -f4)"
 echo "[+] Installing version: ${TAG_NAME}"
 
-# Extract asset download URLs
-# GitHub private repo asset download requires Accept: application/octet-stream against the asset's api url
-ASSET_API_URL="$(python3 -c "import json; data=json.load(open('${RELEASE_JSON}')); print(next(a['url'] for a in data['assets'] if a['name'] == '${BINARY_NAME}'))" 2>/dev/null || true)"
-CHECKSUM_API_URL="$(python3 -c "import json; data=json.load(open('${RELEASE_JSON}')); print(next(a['url'] for a in data['assets'] if a['name'] == 'checksums.txt'))" 2>/dev/null || true)"
+# 5. Download binary and checksums (public CDN, no credentials)
+echo "[+] Downloading ${BINARY_NAME}..."
+curl -fSL "${RELEASE_URL}/${BINARY_NAME}" -o "${TMP_DIR}/${BINARY_NAME}"
 
-if [ -z "${ASSET_API_URL}" ]; then
-  echo "[-] Could not find asset '${BINARY_NAME}' in release ${TAG_NAME}." >&2
+echo "[+] Verifying SHA256 checksum..."
+curl -fsSL "${RELEASE_URL}/checksums.txt" -o "${TMP_DIR}/checksums.txt"
+EXPECTED_SUM="$(grep " ${BINARY_NAME}\$" "${TMP_DIR}/checksums.txt" | awk '{print $1}')"
+ACTUAL_SUM="$(sha256sum "${TMP_DIR}/${BINARY_NAME}" | awk '{print $1}')"
+if [ -z "${EXPECTED_SUM}" ] || [ "${EXPECTED_SUM}" != "${ACTUAL_SUM}" ]; then
+  echo "[-] Checksum verification failed! Mismatch detected." >&2
+  echo "    Expected: ${EXPECTED_SUM:-<missing>}" >&2
+  echo "    Actual:   ${ACTUAL_SUM}" >&2
   exit 1
 fi
-
-# 5. Download binary and checksums
-echo "[+] Downloading ${BINARY_NAME}..."
-curl -fSL \
-  -H "Authorization: Bearer ${GITHUB_TOKEN}" \
-  -H "Accept: application/octet-stream" \
-  "${ASSET_API_URL}" -o "${TMP_DIR}/${BINARY_NAME}"
-
-if [ -n "${CHECKSUM_API_URL}" ]; then
-  echo "[+] Verifying SHA256 checksum..."
-  curl -fSL \
-  -H "Authorization: Bearer ${GITHUB_TOKEN}" \
-  -H "Accept: application/octet-stream" \
-  "${CHECKSUM_API_URL}" -o "${TMP_DIR}/checksums.txt"
-
-  EXPECTED_SUM="$(grep "${BINARY_NAME}" "${TMP_DIR}/checksums.txt" | awk '{print $1}')"
-  ACTUAL_SUM="$(sha256sum "${TMP_DIR}/${BINARY_NAME}" | awk '{print $1}')"
-
-  if [ "${EXPECTED_SUM}" != "${ACTUAL_SUM}" ]; then
-    echo "[-] Checksum verification failed! Mismatch detected." >&2
-    echo "    Expected: ${EXPECTED_SUM}" >&2
-    echo "    Actual:   ${ACTUAL_SUM}" >&2
-    exit 1
-  fi
-  echo "[+] Checksum OK (${ACTUAL_SUM:0:16}...)"
-fi
+echo "[+] Checksum OK (${ACTUAL_SUM:0:16}...)"
 
 # 6. Stop existing service if running
 if systemctl is-active --quiet edgicode-agent 2>/dev/null; then

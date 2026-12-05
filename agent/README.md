@@ -1,6 +1,6 @@
 # Edge Dhibix Agent
 
-Go daemon installed on each managed Linux server (`Version 0.6.0`, `VersionCode 2`). The agent initiates outbound API requests for telemetry and explicitly allowlisted operations; it does not require an inbound listening port.
+Go daemon installed on each managed Linux server (`Version 0.7.0`, `VersionCode 3`). The agent initiates outbound API requests for telemetry and explicitly allowlisted operations; it does not require an inbound listening port.
 
 ## Build & Test
 

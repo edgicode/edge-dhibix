@@ -2,9 +2,9 @@
 # ==============================================================================
 # Edgicode Agent Safe In-Place Updater (with Automatic Rollback)
 # Usage:
-#   curl -fsSL https://.../update-agent.sh | sudo GITHUB_TOKEN="ghp_xxx" bash
+#   curl -fsSL https://cdn.edgicode.com/dhibix/downloads/agent/update.sh | sudo bash
 # Or with a specific version:
-#   curl -fsSL https://.../update-agent.sh | sudo GITHUB_TOKEN="ghp_xxx" VERSION="v0.5.2" bash
+#   curl -fsSL https://cdn.edgicode.com/dhibix/downloads/agent/update.sh | sudo VERSION="v0.7.0" bash
 # ==============================================================================
 set -euo pipefail
 
@@ -21,14 +21,7 @@ if [ ! -f /usr/local/bin/edgicode-agent ] || [ ! -f /etc/edgicode-agent/agent.en
   exit 1
 fi
 
-# 3. Check for GITHUB_TOKEN
-if [ -z "${GITHUB_TOKEN:-}" ]; then
-  echo "[-] Error: GITHUB_TOKEN is required to download release assets from private repo." >&2
-  echo "    Usage: curl -fsSL ... | sudo GITHUB_TOKEN=\"ghp_...\" bash" >&2
-  exit 1
-fi
-
-REPO="mood810/edge-dhibix"
+CDN_BASE_URL="${CDN_BASE_URL:-https://cdn.edgicode.com/dhibix/downloads/agent}"
 VERSION="${VERSION:-latest}"
 INSTALL_BIN="/usr/local/bin/edgicode-agent"
 BACKUP_BIN="/usr/local/bin/edgicode-agent.bak"
@@ -57,44 +50,24 @@ esac
 BINARY_NAME="edgicode-agent-linux-${ARCH}"
 echo "[+] Architecture: linux/${ARCH} (${BINARY_NAME})"
 
-# 5. Resolve Release Metadata from GitHub
+# 5. Resolve release location on the CDN
 TMP_DIR="$(mktemp -d -t edgicode-update-XXXXXX)"
 cleanup() {
   rm -rf "${TMP_DIR}"
 }
 trap cleanup EXIT
 
-if [ "${VERSION}" = "latest" ]; then
-  RELEASE_API_URL="https://api.github.com/repos/${REPO}/releases/latest"
-else
-  RELEASE_API_URL="https://api.github.com/repos/${REPO}/releases/tags/${VERSION}"
+RELEASE_URL="${CDN_BASE_URL}/releases/${VERSION}"
+TAG_NAME="${VERSION}"
+if curl -fsSL "${RELEASE_URL}/VERSION" -o "${TMP_DIR}/VERSION" 2>/dev/null; then
+  TAG_NAME="$(tr -d '[:space:]' < "${TMP_DIR}/VERSION")"
 fi
-
-RELEASE_JSON="${TMP_DIR}/release.json"
-echo "[+] Fetching release information from GitHub..."
-curl -fsSL \
-  -H "Authorization: Bearer ${GITHUB_TOKEN}" \
-  -H "Accept: application/vnd.github+json" \
-  "${RELEASE_API_URL}" -o "${RELEASE_JSON}"
-
-TAG_NAME="$(grep -m1 '"tag_name":' "${RELEASE_JSON}" | cut -d'"' -f4)"
 echo "[+] Target version: ${TAG_NAME}"
 
-# Locate asset URLs
-ASSET_API_URL="$(python3 -c "import json; data=json.load(open('${RELEASE_JSON}')); print(next(a['url'] for a in data['assets'] if a['name'] == '${BINARY_NAME}'))" 2>/dev/null || true)"
-CHECKSUM_API_URL="$(python3 -c "import json; data=json.load(open('${RELEASE_JSON}')); print(next(a['url'] for a in data['assets'] if a['name'] == 'checksums.txt'))" 2>/dev/null || true)"
-
-if [ -z "${ASSET_API_URL}" ]; then
-  echo "[-] Could not find asset '${BINARY_NAME}' in release ${TAG_NAME}." >&2
-  exit 1
-fi
-
-# 6. Download new binary to temporary directory
+# 6. Download new binary to temporary directory (public CDN, no credentials)
 echo "[+] Downloading new binary (${BINARY_NAME})..."
-curl -fSL \
-  -H "Authorization: Bearer ${GITHUB_TOKEN}" \
-  -H "Accept: application/octet-stream" \
-  "${ASSET_API_URL}" -o "${TMP_DIR}/${BINARY_NAME}"
+curl -fSL "${RELEASE_URL}/${BINARY_NAME}" -o "${TMP_DIR}/${BINARY_NAME}"
+curl -fsSL "${RELEASE_URL}/checksums.txt" -o "${TMP_DIR}/checksums.txt"
 
 UNIT_FILE="/etc/systemd/system/edgicode-agent.service"
 UNIT_UPDATED=0
@@ -145,18 +118,13 @@ PY
 
 sync_systemd_unit
 
-# 7. Verify Checksum
-if [ -n "${CHECKSUM_API_URL}" ]; then
+# 7. Verify Checksum (mandatory)
+if true; then
   echo "[+] Verifying SHA256 checksum..."
-  curl -fSL \
-    -H "Authorization: Bearer ${GITHUB_TOKEN}" \
-    -H "Accept: application/octet-stream" \
-    "${CHECKSUM_API_URL}" -o "${TMP_DIR}/checksums.txt"
-
-  EXPECTED_SUM="$(grep "${BINARY_NAME}" "${TMP_DIR}/checksums.txt" | awk '{print $1}')"
+  EXPECTED_SUM="$(grep " ${BINARY_NAME}\$" "${TMP_DIR}/checksums.txt" | awk '{print $1}')"
   ACTUAL_SUM="$(sha256sum "${TMP_DIR}/${BINARY_NAME}" | awk '{print $1}')"
 
-  if [ "${EXPECTED_SUM}" != "${ACTUAL_SUM}" ]; then
+  if [ -z "${EXPECTED_SUM}" ] || [ "${EXPECTED_SUM}" != "${ACTUAL_SUM}" ]; then
     echo "[-] Checksum verification failed! Update aborted." >&2
     echo "    Expected: ${EXPECTED_SUM}" >&2
     echo "    Actual:   ${ACTUAL_SUM}" >&2
