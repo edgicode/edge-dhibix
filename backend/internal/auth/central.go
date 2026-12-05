@@ -643,7 +643,7 @@ func introspectOAuthAccessToken(
 		return User{}, 0, errors.New("introspection omitted subject")
 	}
 	if !hasMatchingAudience(payload.Audience, allowedAudiences) {
-		return User{}, ErrForbiddenAudience
+		return User{}, 0, ErrForbiddenAudience
 	}
 
 	user := User{
