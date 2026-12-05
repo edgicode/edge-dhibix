@@ -321,6 +321,12 @@ func (a *API) routes() http.Handler {
 		r.With(timeout).Post("/m2m", a.m2mQuery)
 		r.With(timeout).Post("/m2m/query", a.m2mQuery)
 
+		// Internal administrators use a separate central admin principal, never user auth.
+		r.Route("/admin", func(r chi.Router) {
+			r.Use(timeout, a.m2mClient.AdminMiddleware)
+			r.Get("/auth/me", m2m.AdminMe)
+		})
+
 		// Authenticated auth routes & users roster (backed by Edgicode Central)
 		r.Group(func(r chi.Router) {
 			r.Use(timeout, a.requireAdmin)
@@ -382,6 +388,7 @@ func (a *API) cors(next http.Handler) http.Handler {
 		if origin != "" {
 			if len(allowed) == 0 || (len(allowed) == 1 && strings.TrimSpace(allowed[0]) == "") {
 				if origin == "https://dhibix.edgicode.com" ||
+					origin == "https://admin-dhibix.edgicode.com" ||
 					strings.HasPrefix(origin, "http://localhost:") ||
 					strings.HasPrefix(origin, "http://127.0.0.1:") {
 					allow = true
@@ -389,7 +396,7 @@ func (a *API) cors(next http.Handler) http.Handler {
 			} else {
 				for _, candidate := range allowed {
 					c := strings.TrimSpace(candidate)
-					if c != "" && (c == "*" || origin == c) {
+					if c != "" && origin == c {
 						allow = true
 						break
 					}
@@ -397,6 +404,10 @@ func (a *API) cors(next http.Handler) http.Handler {
 			}
 		}
 
+		if origin != "" && !allow && strings.HasPrefix(r.URL.Path, "/api/v1/admin/") {
+			writeError(w, http.StatusForbidden, "origin not allowed")
+			return
+		}
 		if allow {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Vary", "Origin")
