@@ -65,7 +65,7 @@ The `release-agent.yml` workflow will automatically trigger, build static binari
 ### Option B: Via GitHub Actions UI
 1. Navigate to `mood810/edge-dhibix` on GitHub.
 2. Click **Actions** → **Release Edgicode Agent**.
-3. Click **Run workflow**, enter the version tag (e.g. `v0.5.1`), and click **Run**.
+3. Click **Run workflow**, then click the green **Run workflow** button (it automatically reads the version from `agent/cmd/agent/main.go`).
 
 ---
 
