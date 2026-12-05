@@ -142,7 +142,7 @@ For existing repos like `mood810/mail`:
 
 ## Public CDN Distribution (Cloudflare R2)
 
-Agent binaries are published to the public Cloudflare R2 bucket `dhibix`, served at
+Agent binaries are published to the public Cloudflare R2 bucket `edgicode` (under the `dhibix/` prefix), served at
 `https://cdn.edgicode.com/dhibix/downloads/agent/`. Servers never need a GitHub token.
 
 | URL | Contents |
@@ -153,4 +153,4 @@ Agent binaries are published to the public Cloudflare R2 bucket `dhibix`, served
 | `/releases/latest/` | Latest stable release (moving alias) |
 
 Required GitHub Actions secrets: `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`
-(an R2 API token with Object Read & Write on the `dhibix` bucket).
+(an R2 API token with Object Read & Write on the `edgicode` bucket).

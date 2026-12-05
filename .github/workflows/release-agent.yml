@@ -88,12 +88,12 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
-          R2_BUCKET: dhibix
+          R2_BUCKET: edgicode
           TAG: ${{ steps.vars.outputs.tag }}
         run: |
           set -euo pipefail
           ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
-          PREFIX="s3://${R2_BUCKET}/downloads/agent"
+          PREFIX="s3://${R2_BUCKET}/dhibix/downloads/agent"
           FILES="edgicode-agent-linux-amd64 edgicode-agent-linux-arm64 checksums.txt VERSION"
 
           # Immutable versioned copy
