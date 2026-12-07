@@ -380,30 +380,39 @@ func (a *API) routes() http.Handler {
 	return r
 }
 
+func isAllowedOrigin(origin, rawCORSOrigins string) bool {
+	cleanOrigin := strings.TrimRight(strings.TrimSpace(origin), "/")
+	if cleanOrigin == "" || origin != cleanOrigin {
+		return false
+	}
+	if cleanOrigin == "https://dhibix.edgicode.com" || cleanOrigin == "https://admin-dhibix.edgicode.com" {
+		return true
+	}
+	trimmedEnv := strings.TrimSpace(rawCORSOrigins)
+	if trimmedEnv == "" {
+		return strings.HasPrefix(cleanOrigin, "http://localhost:") ||
+			strings.HasPrefix(cleanOrigin, "http://127.0.0.1:") ||
+			strings.HasPrefix(cleanOrigin, "http://[::1]:")
+	}
+	for _, candidate := range strings.Split(trimmedEnv, ",") {
+		c := strings.TrimSpace(candidate)
+		c = strings.Trim(c, `"'`)
+		c = strings.TrimRight(c, "/")
+		if c == "" || c == "*" {
+			continue
+		}
+		if cleanOrigin == c {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *API) cors(next http.Handler) http.Handler {
-	allowed := strings.Split(os.Getenv("CORS_ORIGINS"), ",")
+	rawOrigins := os.Getenv("CORS_ORIGINS")
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
-		allow := false
-		if origin != "" {
-			if len(allowed) == 0 || (len(allowed) == 1 && strings.TrimSpace(allowed[0]) == "") {
-				if origin == "https://dhibix.edgicode.com" ||
-					origin == "https://admin-dhibix.edgicode.com" ||
-					strings.HasPrefix(origin, "http://localhost:") ||
-					strings.HasPrefix(origin, "http://127.0.0.1:") {
-					allow = true
-				}
-			} else {
-				for _, candidate := range allowed {
-					c := strings.TrimSpace(candidate)
-					if c != "" && origin == c {
-						allow = true
-						break
-					}
-				}
-			}
-		}
-
+		allow := origin != "" && isAllowedOrigin(origin, rawOrigins)
 		if origin != "" && !allow && strings.HasPrefix(r.URL.Path, "/api/v1/admin/") {
 			writeError(w, http.StatusForbidden, "origin not allowed")
 			return
@@ -415,7 +424,6 @@ func (a *API) cors(next http.Handler) http.Handler {
 			w.Header().Set("Access-Control-Allow-Headers", "Accept, Authorization, Content-Type, X-Account-Context, X-Agent-Token, X-Server-ID, X-Auth-Token, Idempotency-Key")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 		}
-
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return

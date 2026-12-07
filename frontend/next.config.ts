@@ -25,8 +25,18 @@ const accountsOrigin = originOf(
   "https://accounts.edgicode.com",
 );
 
+const canonicalApiOrigin = "https://dhibix-api.edgicode.com";
+const canonicalApiWsOrigin = "wss://dhibix-api.edgicode.com";
 const connectSources = Array.from(
-  new Set(["'self'", apiOrigin, apiWsOrigin, serverOrigin, accountsOrigin]),
+  new Set([
+    "'self'",
+    apiOrigin,
+    apiWsOrigin,
+    canonicalApiOrigin,
+    canonicalApiWsOrigin,
+    serverOrigin,
+    accountsOrigin,
+  ]),
 ).join(" ");
 
 const securityHeaders = [

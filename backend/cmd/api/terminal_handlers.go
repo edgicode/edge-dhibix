@@ -38,6 +38,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -627,6 +628,7 @@ func wsOriginPatterns() []string {
 	var out []string
 	for _, o := range strings.Split(os.Getenv("CORS_ORIGINS"), ",") {
 		o = strings.TrimSpace(o)
+		o = strings.Trim(o, `"'`)
 		if o == "" {
 			continue
 		}
@@ -642,6 +644,16 @@ func wsOriginPatterns() []string {
 		out = []string{"localhost:*", "127.0.0.1:*"}
 	}
 	return out
+}
+
+func terminalWSOriginPatterns() []string {
+	patterns := wsOriginPatterns()
+	for _, host := range []string{"dhibix.edgicode.com", "admin-dhibix.edgicode.com"} {
+		if !slices.Contains(patterns, host) {
+			patterns = append(patterns, host)
+		}
+	}
+	return patterns
 }
 
 type wsControl struct {
@@ -682,7 +694,7 @@ func (a *API) terminalWS(w http.ResponseWriter, r *http.Request) {
 	rc := http.NewResponseController(w)
 	_ = rc.SetReadDeadline(time.Time{})
 	_ = rc.SetWriteDeadline(time.Time{})
-	c, err := websocket.Accept(w, r, &websocket.AcceptOptions{OriginPatterns: wsOriginPatterns()})
+	c, err := websocket.Accept(w, r, &websocket.AcceptOptions{OriginPatterns: terminalWSOriginPatterns()})
 	if err != nil {
 		return
 	}

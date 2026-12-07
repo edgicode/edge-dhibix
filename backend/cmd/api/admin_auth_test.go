@@ -63,3 +63,33 @@ func TestCentralAdminMeMounted(t *testing.T) {
 		t.Errorf("missing session got %d", rec.Code)
 	}
 }
+
+
+func TestDhibixProductionOriginsAllowedEvenWhenCORSOriginsCustomized(t *testing.T) {
+	for _, envVal := range []string{"", "https://dhibix.edgicode.com/", "https://staging.edgicode.com", "*"} {
+		t.Setenv("CORS_ORIGINS", envVal)
+		h := (&API{}).routes()
+		for _, allowed := range []string{"https://dhibix.edgicode.com", "https://admin-dhibix.edgicode.com"} {
+			req := httptest.NewRequest(http.MethodOptions, "/api/v1/auth/me", nil)
+			req.Header.Set("Origin", allowed)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusNoContent {
+				t.Fatalf("env=%q origin=%s: expected 204, got %d", envVal, allowed, rec.Code)
+			}
+			if rec.Header().Get("Access-Control-Allow-Origin") != allowed {
+				t.Fatalf("env=%q origin=%s: missing ACAO header, got %q", envVal, allowed, rec.Header().Get("Access-Control-Allow-Origin"))
+			}
+			if rec.Header().Get("Access-Control-Allow-Credentials") != "true" {
+				t.Fatalf("env=%q origin=%s: missing ACAC header", envVal, allowed)
+			}
+		}
+		req := httptest.NewRequest(http.MethodOptions, "/api/v1/auth/me", nil)
+		req.Header.Set("Origin", "https://evil.example.com")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Header().Get("Access-Control-Allow-Origin") != "" {
+			t.Fatalf("env=%q untrusted origin reflected ACAO: %q", envVal, rec.Header().Get("Access-Control-Allow-Origin"))
+		}
+	}
+}

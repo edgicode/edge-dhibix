@@ -26,9 +26,15 @@ interface SessionContextType {
   accessError: string | null;
   switchAccount: (accountId: string) => void;
   addAccount: () => void;
+  retrySession: () => Promise<void>;
 }
 
 const SessionContext = createContext<SessionContextType | null>(null);
+
+function isUnavailableError(err: unknown): boolean {
+  if (!(err instanceof ApiError)) return true;
+  return err.status >= 500 || err.status === 0;
+}
 
 export function SessionProvider({
   slotIndex,
@@ -41,7 +47,9 @@ export function SessionProvider({
   const [currentAccount, setCurrentAccount] = useState<BrowserAccount | null>(null);
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  const [retrying, setRetrying] = useState(false);
   const [accessError, setAccessError] = useState<string | null>(null);
+  const [accessUnavailable, setAccessUnavailable] = useState(false);
   const reconcilingRef = useRef(false);
 
   const reconcile = useCallback(
@@ -75,7 +83,6 @@ export function SessionProvider({
           redirectToAccountsChooser();
           return false;
         }
-
         if (!target) {
           redirectToSignIn();
           return false;
@@ -96,7 +103,6 @@ export function SessionProvider({
         }
 
         setCurrentAccount(target);
-
         if (target.slot_index !== slotIndex) {
           const stripped = stripSlotPrefix(window.location.pathname);
           const nextPath = stripped === "/" ? "" : stripped;
@@ -106,24 +112,35 @@ export function SessionProvider({
           return false;
         }
 
+        const loadProfile = async () => {
+          try {
+            return await fetchDhibixMe();
+          } catch (err) {
+            if (err instanceof ApiError && err.status === 401) {
+              await selectBrowserAccount(target.user_id);
+              return await fetchDhibixMe();
+            }
+            throw err;
+          }
+        };
+
         try {
-          const profile = await fetchDhibixMe();
+          const profile = await loadProfile();
           setUser(profile);
           setAccessError(null);
+          setAccessUnavailable(false);
         } catch (err) {
-          if (err instanceof ApiError && err.status === 401) {
-            await selectBrowserAccount(target.user_id);
-            const profile = await fetchDhibixMe();
-            setUser(profile);
-            setAccessError(null);
-          } else {
-            setUser(null);
-            setAccessError(
-              err instanceof Error ? err.message : "Unable to load Edge Dhibix administrator profile.",
-            );
-          }
+          setUser(null);
+          const unavailable = isUnavailableError(err);
+          setAccessUnavailable(unavailable);
+          const rawMsg =
+            err instanceof Error ? err.message : "Unable to load Edge Dhibix administrator profile.";
+          setAccessError(
+            unavailable && rawMsg === "Failed to fetch"
+              ? "Unable to reach the Edge Dhibix API server. Please retry in a moment."
+              : rawMsg,
+          );
         }
-
         return true;
       } finally {
         reconcilingRef.current = false;
@@ -155,14 +172,12 @@ export function SessionProvider({
     const onAuthExpired = () => {
       void reconcile(false).catch(() => redirectToSignIn());
     };
-
     window.addEventListener("focus", check);
     window.addEventListener("edgicode:auth-expired", onAuthExpired);
     document.addEventListener("visibilitychange", check);
     const interval = window.setInterval(() => {
       if (document.visibilityState === "visible") check();
     }, 15000);
-
     return () => {
       cancelled = true;
       window.clearInterval(interval);
@@ -188,6 +203,15 @@ export function SessionProvider({
     if (tab) tab.opener = null;
   }, []);
 
+  const retrySession = useCallback(async () => {
+    setRetrying(true);
+    try {
+      await reconcile(false);
+    } finally {
+      setRetrying(false);
+    }
+  }, [reconcile]);
+
   return (
     <SessionContext.Provider
       value={{
@@ -199,6 +223,7 @@ export function SessionProvider({
         accessError,
         switchAccount,
         addAccount,
+        retrySession,
       }}
     >
       {loading ? (
@@ -226,27 +251,41 @@ export function SessionProvider({
         >
           <div className="card" style={{ maxWidth: 460, width: "100%", textAlign: "center", padding: 28 }}>
             <h1 style={{ fontSize: 18, margin: "0 0 8px", color: "#ffffff" }}>
-              Edge Dhibix access unavailable
+              {accessUnavailable
+                ? "Edge Dhibix API temporarily unavailable"
+                : "Edge Dhibix access unavailable"}
             </h1>
             <p className="muted" style={{ fontSize: 13, margin: "0 0 18px" }}>
               {accessError}
             </p>
             <div style={{ display: "flex", justifyContent: "center", gap: 10, flexWrap: "wrap" }}>
-              {accounts
-                .filter((a) => a.user_id !== currentAccount?.user_id)
-                .map((acc) => (
-                  <button
-                    key={acc.user_id}
-                    type="button"
-                    className="btn secondary"
-                    onClick={() => switchAccount(acc.user_id)}
-                  >
-                    Switch to {acc.email}
-                  </button>
-                ))}
-              <button type="button" className="btn" onClick={addAccount}>
-                Add another account
+              <button
+                type="button"
+                className="btn"
+                disabled={retrying}
+                onClick={() => void retrySession()}
+              >
+                {retrying ? "Retrying..." : "Retry"}
               </button>
+              {!accessUnavailable && (
+                <>
+                  {accounts
+                    .filter((a) => a.user_id !== currentAccount?.user_id)
+                    .map((acc) => (
+                      <button
+                        key={acc.user_id}
+                        type="button"
+                        className="btn secondary"
+                        onClick={() => switchAccount(acc.user_id)}
+                      >
+                        Switch to {acc.email}
+                      </button>
+                    ))}
+                  <button type="button" className="btn secondary" onClick={addAccount}>
+                    Add another account
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </div>

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -187,6 +188,11 @@ func TestWSOriginPatterns(t *testing.T) {
 	t.Setenv("CORS_ORIGINS", "*")
 	if got := wsOriginPatterns(); len(got) != 2 || got[0] != "localhost:*" {
 		t.Fatalf("wildcard must not allow every origin: %v", got)
+	}
+	t.Setenv("CORS_ORIGINS", "")
+	prod := terminalWSOriginPatterns()
+	if !slices.Contains(prod, "dhibix.edgicode.com") || !slices.Contains(prod, "admin-dhibix.edgicode.com") {
+		t.Fatalf("production WebSocket hosts missing: %v", prod)
 	}
 }
 
