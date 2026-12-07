@@ -221,7 +221,9 @@ func (a *API) enqueueOp(r *http.Request, serverID string, in createOperationInpu
 		QueueTTL: queueTTL, AuditMeta: map[string]any{"remote_addr": r.RemoteAddr},
 	}
 	if u := userFromContext(r.Context()); u != nil {
-		nop.UserID = u.ID
+		if _, err := uuid.Parse(u.ID); err == nil {
+			nop.UserID = u.ID
+		}
 	}
 	op, created, err := a.store.CreateOperation(r.Context(), nop, time.Now().UTC())
 	if err != nil {

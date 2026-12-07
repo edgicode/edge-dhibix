@@ -67,54 +67,6 @@ export async function fetchDhibixMe(): Promise<User> {
   return res.user;
 }
 
-export type AdminUser = {
-  id: string;
-  central_user_id?: string | null;
-  username: string;
-  email: string;
-  display_name?: string;
-  given_name: string;
-  surname: string;
-  role: string;
-  active: boolean;
-  created_at: string;
-};
-
-export type CreateUserPayload = {
-  central_user_id?: string | null;
-  username?: string;
-  email: string;
-  display_name?: string;
-  given_name?: string;
-  surname?: string;
-  role?: string;
-  active?: boolean;
-};
-
-export const listUsers = () => api<AdminUser[]>("/users");
-export const createUser = (u: CreateUserPayload) =>
-  api<AdminUser>("/users", { method: "POST", body: JSON.stringify(u) });
-
-export type UpdateUserPayload = {
-  central_user_id?: string | null;
-  username?: string;
-  email?: string;
-  display_name?: string;
-  given_name?: string;
-  surname?: string;
-  role?: string;
-  active?: boolean;
-};
-
-export const getUser = (id: string) => api<AdminUser>("/users/" + encodeURIComponent(id));
-export const updateUser = (id: string, u: UpdateUserPayload) =>
-  api<AdminUser>("/users/" + encodeURIComponent(id), {
-    method: "PUT",
-    body: JSON.stringify(u),
-  });
-export const deleteUser = (id: string) =>
-  api<{ status: string; message: string }>("/users/" + encodeURIComponent(id), { method: "DELETE" });
-
 
 export type DiskMetric = { device:string; mount_point:string; fs_type:string; total_bytes:number; used_bytes:number; available_bytes:number; used_percent:number };
 export type InterfaceMetric = { name:string; addresses?:string[]; rx_bytes:number; tx_bytes:number; rx_packets:number; tx_packets:number; rx_errors:number; tx_errors:number; rx_bytes_per_sec:number; tx_bytes_per_sec:number; rx_packets_per_sec?:number; tx_packets_per_sec?:number; virtual?:boolean; up?:boolean; mtu?:number };

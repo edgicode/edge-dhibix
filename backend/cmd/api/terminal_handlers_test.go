@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/edgicode/edge-dhibix/backend/internal/sshbroker"
-	"github.com/edgicode/edge-dhibix/backend/internal/store"
 )
 
 func TestValidateSSHInput(t *testing.T) {
@@ -62,7 +61,7 @@ func TestTerminalRoles(t *testing.T) {
 func reqAs(role string) *http.Request {
 	r := httptest.NewRequest(http.MethodPut, "/api/v1/servers/x/ssh", strings.NewReader("{}"))
 	if role != "" {
-		r = r.WithContext(context.WithValue(r.Context(), userContextKey, &store.User{Role: role}))
+		r = r.WithContext(context.WithValue(r.Context(), userContextKey, &AuthUser{Role: role}))
 	}
 	return r
 }

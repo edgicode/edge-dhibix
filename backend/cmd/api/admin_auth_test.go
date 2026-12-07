@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
+	"github.com/edgicode/edge-dhibix/backend/internal/auth"
 	"github.com/edgicode/edge-dhibix/backend/internal/m2m"
 	"net/http"
 	"net/http/httptest"
@@ -90,6 +91,75 @@ func TestDhibixProductionOriginsAllowedEvenWhenCORSOriginsCustomized(t *testing.
 		h.ServeHTTP(rec, req)
 		if rec.Header().Get("Access-Control-Allow-Origin") != "" {
 			t.Fatalf("env=%q untrusted origin reflected ACAO: %q", envVal, rec.Header().Get("Access-Control-Allow-Origin"))
+		}
+	}
+}
+
+func TestAllEdgicodeAccountsAllowedAndUsersRosterRemoved(t *testing.T) {
+	central := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/session/current":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"id":      "sess-1",
+					"user_id": "central-user-99",
+				},
+			})
+		case "/api/v1/auth/me":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"profile": map[string]any{
+						"display_name": "Any User",
+						"given_name":   "Any",
+						"family_name":  "User",
+					},
+					"primary_email": map[string]any{
+						"email":       "anyone@example.com",
+						"is_verified": true,
+					},
+				},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer central.Close()
+
+	authenticator := auth.NewAuthenticator(nil, central.URL, central.URL, "", "", "", nil, false)
+	h := (&API{authenticator: authenticator}).routes()
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+	req.Header.Set("X-Account-Context", "ctx-token")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected any valid Edgicode account to succeed, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		User AuthUser `json:"user"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.User.ID != "central-user-99" || resp.User.Email != "anyone@example.com" || resp.User.Role != "admin" || !resp.User.Active {
+		t.Fatalf("unexpected auth/me user: %+v", resp.User)
+	}
+
+	for _, tc := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/api/v1/users"},
+		{http.MethodPost, "/api/v1/users"},
+		{http.MethodGet, "/api/v1/users/123"},
+		{http.MethodDelete, "/api/v1/users/123"},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		req.Header.Set("X-Account-Context", "ctx-token")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound && rec.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("%s %s expected 404/405 after removing allowed accounts list, got %d", tc.method, tc.path, rec.Code)
 		}
 	}
 }

@@ -68,27 +68,7 @@ func (a *API) requireAdmin(next http.Handler) http.Handler {
 			return
 		}
 
-		user, err := a.store.ResolveCentralUser(r.Context(), cu.ID, cu.Email, cu.DisplayName)
-		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusForbidden, "no dhibix access for this account")
-			return
-		}
-		if err != nil {
-			writeError(w, http.StatusServiceUnavailable, "unable to verify user access")
-			return
-		}
-		if !user.Active {
-			writeError(w, http.StatusForbidden, "account disabled")
-			return
-		}
-
-		if cu.Email != "" && user.Email == "" {
-			user.Email = cu.Email
-		}
-		if cu.DisplayName != "" && user.DisplayName == "" {
-			user.DisplayName = cu.DisplayName
-		}
-
+		user := authUserFromCentral(cu)
 		ctx := context.WithValue(r.Context(), userContextKey, user)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})

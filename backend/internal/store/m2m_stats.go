@@ -34,7 +34,6 @@ func (s *Store) GetM2MMetricsSnapshot(ctx context.Context, monthStart, monthEnd 
 	if snap.ServersCount >= snap.OnlineServersCount {
 		snap.OfflineServersCount = snap.ServersCount - snap.OnlineServersCount
 	}
-	_ = s.DB.QueryRowContext(qCtx, `SELECT count(*) FROM users WHERE active`).Scan(&snap.UsersCount)
 	_ = s.DB.QueryRowContext(qCtx, `SELECT count(*) FROM alerts WHERE status IN ('active','acknowledged')`).Scan(&snap.ActiveAlertsCount)
 	_ = s.DB.QueryRowContext(qCtx, `SELECT count(*) FROM alerts WHERE status IN ('active','acknowledged') AND severity = 'critical'`).Scan(&snap.CriticalAlertsCount)
 	_ = s.DB.QueryRowContext(qCtx, `SELECT count(*) FROM operation_jobs WHERE status IN ('queued','pending','running')`).Scan(&snap.PendingOpsCount)
@@ -115,33 +114,5 @@ func (s *Store) ListAlertsForM2M(ctx context.Context, limit, offset int) ([]map[
 }
 
 func (s *Store) ListUsersForM2M(ctx context.Context, limit, offset int) ([]map[string]any, int64) {
-	out := []map[string]any{}
-	if s == nil || s.DB == nil {
-		return out, 0
-	}
-	var total int64
-	_ = s.DB.QueryRowContext(ctx, `SELECT count(*) FROM users`).Scan(&total)
-	rows, err := s.DB.QueryContext(ctx, `SELECT id::text, COALESCE(central_user_id,''), username, email, COALESCE(display_name,''), role, active, created_at FROM users ORDER BY created_at DESC LIMIT $1 OFFSET $2`, limit, offset)
-	if err != nil {
-		return out, total
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var id, centralID, username, email, displayName, role string
-		var active bool
-		var createdAt time.Time
-		if rows.Scan(&id, &centralID, &username, &email, &displayName, &role, &active, &createdAt) == nil {
-			out = append(out, map[string]any{
-				"id":              id,
-				"central_user_id": centralID,
-				"username":        username,
-				"email":           email,
-				"display_name":    displayName,
-				"role":            role,
-				"active":          active,
-				"created_at":      createdAt,
-			})
-		}
-	}
-	return out, total
+	return []map[string]any{}, 0
 }

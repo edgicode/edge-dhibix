@@ -327,16 +327,10 @@ func (a *API) routes() http.Handler {
 			r.Get("/auth/me", m2m.AdminMe)
 		})
 
-		// Authenticated auth routes & users roster (backed by Edgicode Central)
+		// Authenticated auth routes (backed by Edgicode Central)
 		r.Group(func(r chi.Router) {
 			r.Use(timeout, a.requireAdmin)
 			r.Get("/auth/me", a.authMe)
-			r.Get("/users", a.listUsers)
-			r.Post("/users", a.createUser)
-			r.Get("/users/{id}", a.getUser)
-			r.Put("/users/{id}", a.updateUser)
-			r.Patch("/users/{id}", a.updateUser)
-			r.Delete("/users/{id}", a.deleteUser)
 		})
 
 		// Dashboard routes: ADMIN_API_TOKEN or user session.
