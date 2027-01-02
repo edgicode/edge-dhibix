@@ -13,24 +13,27 @@ export interface BrowserAccount {
   is_current?: boolean;
 }
 
-export interface SelectedAccountResult {
-  id?: string;
-  user_id?: string;
-  session_id?: string;
-  slot_index?: number;
-  account_context?: {
-    id: string;
-    user_id: string;
-    session_id: string;
-    slot_index: number;
-  };
-  context?: { context_token: string; slot_index: number };
-  context_token: string;
-  tokens?: { access_token?: string; refresh_token?: string };
+export interface OAuthUser {
+  id: string;
+  central_user_id?: string | null;
+  username: string;
+  email: string;
+  display_name?: string;
+  given_name: string;
+  surname: string;
+  role: string;
+  active: boolean;
 }
 
-const SERVER_BASE = (
-  process.env.NEXT_PUBLIC_SERVER_BASE_URL ?? "https://server.edgicode.com"
+export interface OAuthRefreshResult {
+  accessToken: string;
+  expiresIn?: number;
+  scope?: string;
+  user: OAuthUser;
+}
+
+export const API_URL = (
+  process.env.NEXT_PUBLIC_API_URL ?? "https://dhibix-api.edgicode.com"
 ).replace(/\/$/, "");
 
 export const ACCOUNTS_UI = (
@@ -39,111 +42,84 @@ export const ACCOUNTS_UI = (
   "https://accounts.edgicode.com"
 ).replace(/\/$/, "");
 
-const DHIBIX_BASE = (
-  process.env.NEXT_PUBLIC_APP_URL ??
-  process.env.NEXT_PUBLIC_DHIBIX_URL ??
-  "https://dhibix.edgicode.com"
-).replace(/\/$/, "");
+// Keep short-lived OAuth access tokens strictly in JS memory (never localStorage/sessionStorage).
+let memoryAccessToken: string | null = null;
+let memoryRefreshPromise: Promise<OAuthRefreshResult | null> | null = null;
 
-const STORAGE_KEY_CTX = "edgicode_dhibix_context_token";
-const STORAGE_KEY_UID = "edgicode_dhibix_user_id";
-
-export function getTabContextToken(): string | null {
-  return typeof window === "undefined" ? null : sessionStorage.getItem(STORAGE_KEY_CTX);
+export function getAccessToken(): string | null {
+  return memoryAccessToken;
 }
 
-export function getTabUserId(): string | null {
-  return typeof window === "undefined" ? null : sessionStorage.getItem(STORAGE_KEY_UID);
+export function setAccessToken(token: string | null) {
+  memoryAccessToken = token && token.trim() ? token.trim() : null;
 }
 
-export function setTabSession(contextToken: string, userId?: string) {
-  if (typeof window === "undefined") return;
-  sessionStorage.setItem(STORAGE_KEY_CTX, contextToken);
-  if (userId) {
-    sessionStorage.setItem(STORAGE_KEY_UID, userId);
-  }
+export function clearOAuthSession() {
+  memoryAccessToken = null;
 }
 
-export function clearTabSession() {
-  if (typeof window === "undefined") return;
-  sessionStorage.removeItem(STORAGE_KEY_CTX);
-  sessionStorage.removeItem(STORAGE_KEY_UID);
-}
-
-async function readData<T>(res: Response): Promise<T> {
-  const json = await res.json().catch(() => null);
-  if (!res.ok || json?.success === false) {
-    const error = new Error(json?.error?.message || json?.message || `Request failed (${res.status})`);
-    Object.assign(error, { status: res.status });
-    throw error;
-  }
-  return (json?.data ?? json) as T;
-}
-
-/** The browser cookie groups accounts; it is HttpOnly and shared by Edgicode subdomains. */
-export async function fetchBrowserAccounts(): Promise<BrowserAccount[]> {
-  const res = await fetch(`${SERVER_BASE}/api/v1/auth/accounts`, {
-    credentials: "include",
-    cache: "no-store",
-    headers: { Accept: "application/json" },
-  });
-  if (res.status === 401) return [];
-  const value = await readData<BrowserAccount[] | { accounts?: BrowserAccount[] }>(res);
-  return Array.isArray(value) ? value : value.accounts ?? [];
-}
-
-/** Mint an isolated context for this tab; never put this token in localStorage or a cookie. */
-export async function selectBrowserAccount(accountId: string): Promise<SelectedAccountResult> {
-  const res = await fetch(`${SERVER_BASE}/api/v1/auth/accounts/select`, {
-    method: "POST",
-    credentials: "include",
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
-    body: JSON.stringify({ account_id: accountId, application_id: "edgicode-dhibix", label: "dhibix-tab" }),
-  });
-  const result = await readData<SelectedAccountResult>(res);
-  const token = result.context_token ?? result.context?.context_token;
-  if (!token) throw new Error("The account service did not return a tab context.");
-  const resolvedUserId = result.user_id ?? result.account_context?.user_id ?? accountId;
-  const resolvedSlotIndex = result.slot_index ?? result.account_context?.slot_index ?? result.context?.slot_index;
-  setTabSession(token, resolvedUserId);
+export function toBrowserAccount(user: OAuthUser, slotIndex = 0): BrowserAccount {
+  const now = new Date().toISOString();
   return {
-    ...result,
-    context_token: token,
-    user_id: resolvedUserId,
-    slot_index: resolvedSlotIndex,
+    user_id: user.id,
+    session_id: "oauth",
+    slot_index: slotIndex,
+    email: user.email,
+    username: user.username,
+    display_name: user.display_name || [user.given_name, user.surname].filter(Boolean).join(" ") || user.email,
+    status: user.active ? "active" : "inactive",
+    last_active: now,
+    expires_at: now,
+    is_current: true,
   };
 }
 
-export function redirectToSignIn() {
-  if (typeof window === "undefined") return;
-  const continueUrl = encodeURIComponent(window.location.href);
-  window.location.replace(`${ACCOUNTS_UI}/signin?continue=${continueUrl}`);
+/** Refreshes the OAuth access token via the backend's HttpOnly `dhibix_rt` cookie. */
+export async function refreshOAuthSession(): Promise<OAuthRefreshResult | null> {
+  if (memoryRefreshPromise) return memoryRefreshPromise;
+  memoryRefreshPromise = (async () => {
+    try {
+      const res = await fetch(`${API_URL}/api/v1/auth/refresh`, {
+        method: "POST",
+        credentials: "include",
+        headers: { Accept: "application/json" },
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        clearOAuthSession();
+        return null;
+      }
+      const data = (await res.json()) as OAuthRefreshResult;
+      if (data?.accessToken) {
+        setAccessToken(data.accessToken);
+      }
+      return data;
+    } catch {
+      return null;
+    } finally {
+      memoryRefreshPromise = null;
+    }
+  })();
+  return memoryRefreshPromise;
 }
 
-export function redirectToAccountsChooser() {
-  if (typeof window === "undefined") return;
-  const params = new URLSearchParams({
-    continue: `${DHIBIX_BASE}/u/{slot}`,
-  });
-  window.location.replace(`${ACCOUNTS_UI}/choose-account?${params.toString()}`);
-}
-
-export function redirectToChangePassword(slotIndex?: number) {
-  if (typeof window === "undefined") return;
-  const params = new URLSearchParams({ continue: window.location.href });
-  if (typeof slotIndex === "number" && !Number.isNaN(slotIndex)) {
-    params.set("slot", String(slotIndex));
+/** Revokes the refresh token on the backend and clears in-memory auth state. */
+export async function logoutOAuth(): Promise<void> {
+  try {
+    await fetch(`${API_URL}/api/v1/auth/logout`, {
+      method: "POST",
+      credentials: "include",
+      cache: "no-store",
+    });
+  } finally {
+    clearOAuthSession();
   }
-  window.location.replace(`${ACCOUNTS_UI}/change-password?${params.toString()}`);
 }
 
-export async function validateTabContext(): Promise<boolean> {
-  const token = getTabContextToken();
-  if (!token) return false;
-  const res = await fetch(`${SERVER_BASE}/api/v1/auth/me`, {
-    credentials: "include",
-    cache: "no-store",
-    headers: { Accept: "application/json", "X-Account-Context": token },
-  });
-  return res.ok;
+/** Redirects the browser to start Edgicode OAuth 2.0 PKCE sign-in via the API backend. */
+export function redirectToSignIn(returnTo?: string) {
+  if (typeof window === "undefined") return;
+  const target = returnTo || window.location.href;
+  const params = new URLSearchParams({ return_to: target });
+  window.location.replace(`${API_URL}/api/v1/auth/login?${params.toString()}`);
 }

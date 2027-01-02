@@ -98,26 +98,16 @@ func TestDhibixProductionOriginsAllowedEvenWhenCORSOriginsCustomized(t *testing.
 func TestAllEdgicodeAccountsAllowedAndUsersRosterRemoved(t *testing.T) {
 	central := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/api/v1/session/current":
+		case "/api/v1/oauth/userinfo":
+			if r.Header.Get("Authorization") != "Bearer oauth_tok_valid" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"data": map[string]any{
-					"id":      "sess-1",
-					"user_id": "central-user-99",
-				},
-			})
-		case "/api/v1/auth/me":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"data": map[string]any{
-					"profile": map[string]any{
-						"display_name": "Any User",
-						"given_name":   "Any",
-						"family_name":  "User",
-					},
-					"primary_email": map[string]any{
-						"email":       "anyone@example.com",
-						"is_verified": true,
-					},
-				},
+				"sub":   "central-user-99",
+				"sid":   "sess-1",
+				"email": "anyone@example.com",
+				"name":  "Any User",
 			})
 		default:
 			w.WriteHeader(http.StatusNotFound)
@@ -129,7 +119,7 @@ func TestAllEdgicodeAccountsAllowedAndUsersRosterRemoved(t *testing.T) {
 	h := (&API{authenticator: authenticator}).routes()
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
-	req.Header.Set("X-Account-Context", "ctx-token")
+	req.Header.Set("Authorization", "Bearer oauth_tok_valid")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -155,7 +145,7 @@ func TestAllEdgicodeAccountsAllowedAndUsersRosterRemoved(t *testing.T) {
 		{http.MethodDelete, "/api/v1/users/123"},
 	} {
 		req := httptest.NewRequest(tc.method, tc.path, nil)
-		req.Header.Set("X-Account-Context", "ctx-token")
+		req.Header.Set("Authorization", "Bearer oauth_tok_valid")
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		if rec.Code != http.StatusNotFound && rec.Code != http.StatusMethodNotAllowed {

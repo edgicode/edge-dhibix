@@ -38,8 +38,8 @@ func extractToken(r *http.Request) string {
 	return ""
 }
 
-// requireAdmin protects dashboard/management routes with Edgicode Central authentication
-// (X-Account-Context or OAuth/JWKS Bearer) or a configured static ADMIN_API_TOKEN.
+// requireAdmin protects dashboard/management routes with Edgicode OAuth 2.0
+// (RS256 JWT or opaque Bearer/cookie token) or a configured static ADMIN_API_TOKEN.
 func (a *API) requireAdmin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if a.adminToken != "" {

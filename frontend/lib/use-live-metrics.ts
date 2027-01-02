@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { API_URL, LatestMetrics, Server, api } from "./api";
-import { getTabContextToken } from "./session";
+import { getAccessToken } from "./session";
 
 export type LiveMode = "connecting" | "stream" | "polling" | "paused";
 
@@ -117,10 +117,10 @@ export function useLiveMetrics(serverId: string): LiveMetrics {
     abortRef.current = ctrl;
     setMode("connecting");
     try {
-      const token = getTabContextToken();
+      const token = getAccessToken();
       const res = await fetch(`${API_URL}/api/v1/servers/${serverId}/metrics/stream`, {
         credentials: "include",
-        headers: { Accept: "text/event-stream", ...(token ? { "X-Account-Context": token } : {}) },
+        headers: { Accept: "text/event-stream", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
         cache: "no-store",
         signal: ctrl.signal,
       });

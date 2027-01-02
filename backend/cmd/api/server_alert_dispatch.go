@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
 	"strings"
 	"time"
 
@@ -192,6 +193,67 @@ func (a *API) routeAlertEvents(ctx context.Context, events []alertEvent, rules m
 				log.Printf("alerts: notify %s (%s): %v", c.Name, c.Type, err)
 			}
 		}
+		if e.Alert.Metric == "agent_offline" && !e.Resolved {
+			a.dispatchOfflineAgentEmail(ctx, e.Alert, n, global)
+		}
+	}
+}
+
+// dispatchOfflineAgentEmail sends a Server Offline email through Edgicode
+// Central's messaging API using inbox sender name "Dhibix Agent".
+func (a *API) dispatchOfflineAgentEmail(ctx context.Context, al store.Alert, srvNotif *store.ServerNotifications, global []store.NotificationChannel) {
+	mc := a.centralMailer
+	if mc == nil || !mc.Enabled() {
+		mc = mailer.CentralFromEnv()
+	}
+	if !mc.Enabled() {
+		return
+	}
+	seen := map[string]bool{}
+	var recipients []string
+	addRecipients := func(raw string) {
+		for _, addr := range mailer.ParseRecipients(raw) {
+			norm := strings.ToLower(strings.TrimSpace(addr))
+			if norm != "" && !seen[norm] {
+				seen[norm] = true
+				recipients = append(recipients, norm)
+			}
+		}
+	}
+	if srvNotif != nil && !srvNotif.InheritGlobal {
+		for _, c := range srvNotif.Channels {
+			if c.Enabled && c.Type == "email" {
+				addRecipients(c.Config["emails"])
+			}
+		}
+	}
+	for _, c := range global {
+		if c.Enabled && c.Type == "email" {
+			addRecipients(cfgString(c.Config, "to"))
+		}
+	}
+	addRecipients(os.Getenv("OFFLINE_ALERT_EMAILS"))
+	if len(recipients) == 0 && a.db != nil {
+		rows, err := a.db.QueryContext(ctx, `SELECT email FROM dhibix_users WHERE email <> ''`)
+		if err == nil {
+			defer rows.Close()
+			for rows.Next() {
+				var em string
+				if err := rows.Scan(&em); err == nil {
+					addRecipients(em)
+				}
+			}
+		}
+	}
+	sid := ""
+	if al.ServerID != nil {
+		sid = *al.ServerID
+	}
+	for _, to := range recipients {
+		idKey := fmt.Sprintf("dhibix-offline:%s:%s", al.ID, to)
+		if err := mc.SendServerOffline(ctx, to, al.ServerName, sid, al.Message, idKey); err != nil {
+			log.Printf("alerts: dhibix-agent offline email to %s failed: %v", to, err)
+		}
 	}
 }
 
@@ -233,9 +295,27 @@ func sendServerChannel(ctx context.Context, c store.ServerChannel, title, messag
 		return postJSON(ctx, cfg["webhook_url"], map[string]any{"event": event, "alert_id": al.ID, "server_id": al.ServerID,
 			"metric": al.Metric, "severity": al.Severity, "title": title, "message": message, "sent_at": time.Now().UTC()})
 	case "email":
+		if al.Metric == "agent_offline" && !resolved {
+			if cc := mailer.CentralFromEnv(); cc.Enabled() {
+				sid := ""
+				if al.ServerID != nil {
+					sid = *al.ServerID
+				}
+				var lastErr error
+				for _, to := range mailer.ParseRecipients(cfg["emails"]) {
+					idKey := fmt.Sprintf("dhibix-offline:%s:%s", al.ID, strings.ToLower(to))
+					if err := cc.SendServerOffline(ctx, to, al.ServerName, sid, message, idKey); err != nil {
+						lastErr = err
+					}
+				}
+				if lastErr == nil {
+					return nil
+				}
+			}
+		}
 		mc := mailer.FromEnv()
 		if !mc.Configured() {
-			return errors.New("email delivery is not configured (SMTP)")
+			return errors.New("email delivery is not configured (EMAIL_API_KEY or SMTP)")
 		}
 		return mailer.Send(ctx, mc, mailer.ParseRecipients(cfg["emails"]), "[Edge Dhibix] "+title, text)
 	case "pagerduty":

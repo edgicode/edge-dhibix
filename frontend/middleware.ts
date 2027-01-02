@@ -22,5 +22,5 @@ export function middleware(req: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!api/|oauth/|\\.well-known/|_next/|.*\\.[a-zA-Z0-9]+$).*)"],
+  matcher: ["/((?!api/|oauth/|auth/|\\.well-known/|_next/|.*\\.[a-zA-Z0-9]+$).*)"],
 };

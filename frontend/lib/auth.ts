@@ -1,27 +1,14 @@
 export {
   ACCOUNTS_UI,
-  clearTabSession,
-  fetchBrowserAccounts,
-  getTabContextToken,
-  getTabUserId,
-  redirectToAccountsChooser,
-  redirectToChangePassword,
+  API_URL,
+  clearOAuthSession,
+  getAccessToken,
+  logoutOAuth,
   redirectToSignIn,
-  selectBrowserAccount,
-  setTabSession,
-  validateTabContext,
+  refreshOAuthSession,
+  setAccessToken,
+  toBrowserAccount,
   type BrowserAccount,
-  type SelectedAccountResult,
+  type OAuthRefreshResult,
+  type OAuthUser as User,
 } from "./session";
-
-export interface User {
-  id: string;
-  central_user_id?: string | null;
-  username: string;
-  email: string;
-  display_name?: string;
-  given_name: string;
-  surname: string;
-  role: string;
-  active: boolean;
-}

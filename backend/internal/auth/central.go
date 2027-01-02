@@ -79,6 +79,7 @@ type JWTClaims struct {
 	Email     string        `json:"email"`
 	Name      string        `json:"name"`
 	SessionID string        `json:"sid"`
+	Typ       string        `json:"typ"`
 	Iss       string        `json:"iss"`
 	Aud       AudienceClaim `json:"aud"`
 	Scope     string        `json:"scope"`
@@ -205,34 +206,6 @@ func NewAuthenticator(keySet *KeySet, centralBaseURL, issuer, introspectURL, int
 }
 
 func (a *Authenticator) AuthenticateRequest(r *http.Request) (User, error) {
-	var user User
-	var err error
-
-	if contextToken := strings.TrimSpace(r.Header.Get("X-Account-Context")); contextToken != "" {
-		user, err = verifyAccountContext(r, a.baseURL(), contextToken)
-		if err == nil && strings.TrimSpace(r.Header.Get("Authorization")) != "" {
-			bearer := extractBearerToken(r)
-			if bearer == "" {
-				err = errors.New("invalid bearer token")
-			} else {
-				var bearerUser User
-				bearerUser, err = a.verifyBearerCredential(r, bearer)
-				if err == nil && bearerUser.ID != user.ID {
-					err = errors.New("account context and bearer token do not match")
-				}
-				if err == nil {
-					if user.Email == "" {
-						user.Email = bearerUser.Email
-					}
-					if user.DisplayName == "" {
-						user.DisplayName = bearerUser.DisplayName
-					}
-				}
-			}
-		}
-		return user, err
-	}
-
 	tokenStr := extractBearerToken(r)
 	if tokenStr == "" {
 		return User{}, ErrUnauthorized
@@ -270,7 +243,12 @@ func (a *Authenticator) verifyBearerCredential(r *http.Request, tokenStr string)
 func extractBearerToken(r *http.Request) string {
 	h := r.Header.Get("Authorization")
 	if strings.HasPrefix(strings.ToLower(h), "bearer ") {
-		return strings.TrimSpace(h[7:])
+		if t := strings.TrimSpace(h[7:]); t != "" {
+			return t
+		}
+	}
+	if c, err := r.Cookie("dhibix_at"); err == nil && strings.TrimSpace(c.Value) != "" {
+		return strings.TrimSpace(c.Value)
 	}
 	return ""
 }
@@ -326,10 +304,12 @@ func verifyToken(tok string, keySet *KeySet, expectedIss string, allowedAudience
 		return User{}, errors.New("token not yet valid")
 	}
 
+	if claims.Typ != "" && claims.Typ != "oauth_access" {
+		return User{}, errors.New("unexpected token typ")
+	}
+
 	if expectedIss != "" && claims.Iss != "" && claims.Iss != expectedIss {
-		if !(expectedIss == "https://server.edgicode.com" && claims.Iss == "https://accounts.edgicode.com") {
-			return User{}, errors.New("invalid issuer")
-		}
+		return User{}, errors.New("invalid issuer")
 	}
 
 	if len(claims.Aud) > 0 {
@@ -390,124 +370,6 @@ func verifySignature(pub crypto.PublicKey, alg string, msg, sig []byte) error {
 	}
 }
 
-// verifyAccountContext delegates opaque context validation to Edgicode Central
-// and enriches the User with profile/email details from /api/v1/auth/me.
-func verifyAccountContext(r *http.Request, centralBase, contextToken string) (User, error) {
-	httpClient := &http.Client{Timeout: 8 * time.Second}
-
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, centralBase+"/api/v1/session/current", nil)
-	if err != nil {
-		return User{}, err
-	}
-	req.Header.Set("X-Account-Context", contextToken)
-	req.Header.Set("Accept", "application/json")
-	if cookie, err := r.Cookie("edgicode_bsid"); err == nil && cookie.Value != "" {
-		req.AddCookie(cookie)
-	}
-
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return User{}, fmt.Errorf("%w: %v", ErrIdentityUnavailable, err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode >= 500 {
-		return User{}, fmt.Errorf("%w: session endpoint returned status %d", ErrIdentityUnavailable, resp.StatusCode)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return User{}, errors.New("account context rejected")
-	}
-
-	var payload map[string]any
-	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
-		return User{}, errors.New("invalid central authentication response")
-	}
-	data, _ := payload["data"].(map[string]any)
-	userID := fmt.Sprint(data["user_id"])
-	sessionID := fmt.Sprint(data["id"])
-	if userID == "" || userID == "<nil>" || sessionID == "" || sessionID == "<nil>" {
-		return User{}, errors.New("central response omitted session identity")
-	}
-	if mustChange, _ := data["must_change_password"].(bool); mustChange {
-		return User{}, errors.New("password change required")
-	}
-
-	user := User{
-		ID:        userID,
-		SessionID: sessionID,
-	}
-
-	meReq, err := http.NewRequestWithContext(r.Context(), http.MethodGet, centralBase+"/api/v1/auth/me", nil)
-	if err != nil {
-		return User{}, err
-	}
-	meReq.Header.Set("X-Account-Context", contextToken)
-	meReq.Header.Set("Accept", "application/json")
-	if cookie, err := r.Cookie("edgicode_bsid"); err == nil && cookie.Value != "" {
-		meReq.AddCookie(cookie)
-	}
-
-	meResp, err := httpClient.Do(meReq)
-	if err != nil {
-		return User{}, fmt.Errorf("%w: %v", ErrIdentityUnavailable, err)
-	}
-	defer meResp.Body.Close()
-
-	if meResp.StatusCode >= 500 {
-		return User{}, fmt.Errorf("%w: identity endpoint returned status %d", ErrIdentityUnavailable, meResp.StatusCode)
-	}
-	if meResp.StatusCode != http.StatusOK {
-		return User{}, errors.New("account context rejected")
-	}
-
-	var mePayload struct {
-		Data struct {
-			Profile struct {
-				DisplayName string `json:"display_name"`
-				GivenName   string `json:"given_name"`
-				FamilyName  string `json:"family_name"`
-			} `json:"profile"`
-			PrimaryEmail *struct {
-				Email      string `json:"email"`
-				IsVerified bool   `json:"is_verified"`
-			} `json:"primary_email"`
-			Emails []struct {
-				Email      string `json:"email"`
-				IsPrimary  bool   `json:"is_primary"`
-				IsVerified bool   `json:"is_verified"`
-			} `json:"emails"`
-		} `json:"data"`
-	}
-	if err := json.NewDecoder(meResp.Body).Decode(&mePayload); err != nil {
-		return User{}, errors.New("invalid central identity response")
-	}
-
-	user.DisplayName = strings.TrimSpace(mePayload.Data.Profile.DisplayName)
-	if user.DisplayName == "" {
-		user.DisplayName = strings.TrimSpace(mePayload.Data.Profile.GivenName + " " + mePayload.Data.Profile.FamilyName)
-	}
-
-	if mePayload.Data.PrimaryEmail != nil {
-		if addr := strings.ToLower(strings.TrimSpace(mePayload.Data.PrimaryEmail.Email)); addr != "" {
-			user.Email = addr
-		}
-	}
-	if user.Email == "" {
-		for _, e := range mePayload.Data.Emails {
-			if e.IsPrimary {
-				if addr := strings.ToLower(strings.TrimSpace(e.Email)); addr != "" {
-					user.Email = addr
-					break
-				}
-			}
-		}
-	}
-	if user.Email == "" && len(mePayload.Data.Emails) > 0 {
-		user.Email = strings.ToLower(strings.TrimSpace(mePayload.Data.Emails[0].Email))
-	}
-
-	return user, nil
-}
 
 func (a *Authenticator) resolvedIntrospectURL(centralBase string) string {
 	if a != nil && strings.TrimSpace(a.IntrospectURL) != "" {

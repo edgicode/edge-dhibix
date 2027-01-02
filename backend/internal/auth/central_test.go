@@ -16,51 +16,14 @@ import (
 	"time"
 )
 
-func TestAuthenticateRequestContextMustChangePasswordGate(t *testing.T) {
-	mustChange := true
-	var sawCookie string
-	central := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if c, err := r.Cookie("edgicode_bsid"); err == nil {
-			sawCookie = c.Value
-		}
-		switch r.URL.Path {
-		case "/api/v1/session/current":
-			if mustChange {
-				_, _ = w.Write([]byte(`{"success":true,"data":{"id":"sess_1","user_id":"usr_1","must_change_password":true}}`))
-				return
-			}
-			_, _ = w.Write([]byte(`{"success":true,"data":{"id":"sess_1","user_id":"usr_1","must_change_password":false}}`))
-		case "/api/v1/auth/me":
-			_, _ = w.Write([]byte(`{"success":true,"data":{"profile":{"display_name":"Sentinel Admin"},"primary_email":{"email":"admin@edgicode.com","is_verified":true},"emails":[{"email":"admin@edgicode.com","is_primary":true,"is_verified":true}]}}`))
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	t.Cleanup(central.Close)
+func TestAuthenticateRequestRejectsLegacyAccountContext(t *testing.T) {
+	authn := NewAuthenticator(nil, "https://server.edgicode.com", "https://server.edgicode.com", "", "", "", []string{"https://dhibix-api.edgicode.com"}, false)
 
-	authn := NewAuthenticator(nil, central.URL, central.URL, central.URL+"/api/v1/oauth/introspect", "", "", []string{"https://dhibix-api.edgicode.com"}, false)
-
-	req1 := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
-	req1.Header.Set("X-Account-Context", "ctx_tok")
-	req1.AddCookie(&http.Cookie{Name: "edgicode_bsid", Value: "bsid_123"})
-	if _, err := authn.AuthenticateRequest(req1); err == nil {
-		t.Fatal("expected error when must_change_password=true")
-	}
-	if sawCookie != "bsid_123" {
-		t.Fatalf("expected edgicode_bsid cookie forwarded, got %q", sawCookie)
-	}
-
-	mustChange = false
-	req2 := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
-	req2.Header.Set("X-Account-Context", "ctx_tok")
-	req2.AddCookie(&http.Cookie{Name: "edgicode_bsid", Value: "bsid_123"})
-	gotUser, err := authn.AuthenticateRequest(req2)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if gotUser.ID != "usr_1" || gotUser.Email != "admin@edgicode.com" || gotUser.DisplayName != "Sentinel Admin" || gotUser.SessionID != "sess_1" {
-		t.Fatalf("unexpected user: %+v", gotUser)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+	req.Header.Set("X-Account-Context", "legacy_ctx_tok")
+	req.AddCookie(&http.Cookie{Name: "edgicode_bsid", Value: "bsid_123"})
+	if _, err := authn.AuthenticateRequest(req); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("expected ErrUnauthorized for legacy X-Account-Context without OAuth bearer, got %v", err)
 	}
 }
 
@@ -89,6 +52,12 @@ func TestAuthenticateRequestOpaqueOAuthBearerToken(t *testing.T) {
 	}
 	if got.ID != "usr_oauth_1" || got.Email != "analyst@edgicode.com" {
 		t.Fatalf("unexpected user: %+v", got)
+	}
+
+	reqCookie := httptest.NewRequest(http.MethodGet, "/api/v1/alerts", nil)
+	reqCookie.AddCookie(&http.Cookie{Name: "dhibix_at", Value: "ory_at_valid"})
+	if got2, err := authn.AuthenticateRequest(reqCookie); err != nil || got2.ID != "usr_oauth_1" {
+		t.Fatalf("expected valid dhibix_at cookie auth, got %+v err=%v", got2, err)
 	}
 
 	reqBad := httptest.NewRequest(http.MethodGet, "/api/v1/alerts", nil)
@@ -178,7 +147,7 @@ func TestAuthenticateRequestOAuthIntrospectionValidatesAudienceAndCaches(t *test
 	}
 }
 
-func TestAuthenticateRequestJWKSJWTAndDualCredentialMatch(t *testing.T) {
+func TestAuthenticateRequestJWKSJWT(t *testing.T) {
 	priv, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatalf("rsa generate: %v", err)
@@ -193,20 +162,17 @@ func TestAuthenticateRequestJWKSJWTAndDualCredentialMatch(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(JWKSResponse{
 				Keys: []JWK{{Kty: "RSA", Kid: "kid-1", Use: "sig", Alg: "RS256", N: nEnc, E: eEnc}},
 			})
-		case "/api/v1/session/current":
-			_, _ = w.Write([]byte(`{"success":true,"data":{"id":"sess_1","user_id":"usr_jwt","must_change_password":false}}`))
-		case "/api/v1/auth/me":
-			_, _ = w.Write([]byte(`{"success":true,"data":{"primary_email":{"email":"jwt@edgicode.com","is_verified":true}}}`))
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	t.Cleanup(central.Close)
 
-	signJWT := func(sub string) string {
+	signJWT := func(sub, typ string) string {
 		hdr, _ := json.Marshal(map[string]string{"alg": "RS256", "kid": "kid-1", "typ": "JWT"})
 		pld, _ := json.Marshal(map[string]any{
 			"sub": sub,
+			"typ": typ,
 			"iss": "https://server.edgicode.com",
 			"aud": "https://dhibix-api.edgicode.com",
 			"exp": time.Now().Add(5 * time.Minute).Unix(),
@@ -224,22 +190,14 @@ func TestAuthenticateRequestJWKSJWTAndDualCredentialMatch(t *testing.T) {
 	authn := NewAuthenticator(keySet, central.URL, "https://server.edgicode.com", "", "", "", []string{"https://dhibix-api.edgicode.com"}, false)
 
 	reqJWT := httptest.NewRequest(http.MethodGet, "/api/v1/alerts", nil)
-	reqJWT.Header.Set("Authorization", "Bearer "+signJWT("usr_jwt"))
+	reqJWT.Header.Set("Authorization", "Bearer "+signJWT("usr_jwt", "oauth_access"))
 	if _, err := authn.AuthenticateRequest(reqJWT); err != nil {
-		t.Fatalf("expected valid RS256 JWT, got %v", err)
+		t.Fatalf("expected valid RS256 OAuth JWT, got %v", err)
 	}
 
-	reqBothOK := httptest.NewRequest(http.MethodGet, "/api/v1/alerts", nil)
-	reqBothOK.Header.Set("X-Account-Context", "ctx_1")
-	reqBothOK.Header.Set("Authorization", "Bearer "+signJWT("usr_jwt"))
-	if _, err := authn.AuthenticateRequest(reqBothOK); err != nil {
-		t.Fatalf("expected matching context and bearer to succeed, got %v", err)
-	}
-
-	reqMismatch := httptest.NewRequest(http.MethodGet, "/api/v1/alerts", nil)
-	reqMismatch.Header.Set("X-Account-Context", "ctx_1")
-	reqMismatch.Header.Set("Authorization", "Bearer "+signJWT("usr_other"))
-	if _, err := authn.AuthenticateRequest(reqMismatch); err == nil {
-		t.Fatal("expected error when context and bearer user mismatch")
+	reqWrongTyp := httptest.NewRequest(http.MethodGet, "/api/v1/alerts", nil)
+	reqWrongTyp.Header.Set("Authorization", "Bearer "+signJWT("usr_jwt", "refresh"))
+	if _, err := authn.AuthenticateRequest(reqWrongTyp); err == nil {
+		t.Fatal("expected error for non-access JWT typ")
 	}
 }

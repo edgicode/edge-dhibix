@@ -2,20 +2,15 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import {
-  ACCOUNTS_UI,
   BrowserAccount,
-  clearTabSession,
-  fetchBrowserAccounts,
-  getTabUserId,
-  redirectToAccountsChooser,
-  redirectToChangePassword,
+  clearOAuthSession,
+  logoutOAuth,
   redirectToSignIn,
-  selectBrowserAccount,
-  validateTabContext,
+  refreshOAuthSession,
+  toBrowserAccount,
 } from "../lib/session";
 import type { User } from "../lib/auth";
 import { ApiError, fetchDhibixMe } from "../lib/api";
-import { stripSlotPrefix } from "../lib/tab-path";
 
 interface SessionContextType {
   accounts: BrowserAccount[];
@@ -27,6 +22,7 @@ interface SessionContextType {
   switchAccount: (accountId: string) => void;
   addAccount: () => void;
   retrySession: () => Promise<void>;
+  signOut: () => Promise<void>;
 }
 
 const SessionContext = createContext<SessionContextType | null>(null);
@@ -52,111 +48,58 @@ export function SessionProvider({
   const [accessUnavailable, setAccessUnavailable] = useState(false);
   const reconcilingRef = useRef(false);
 
-  const reconcile = useCallback(
-    async (initial = false): Promise<boolean> => {
-      if (reconcilingRef.current) return false;
-      reconcilingRef.current = true;
-      try {
-        const list = (await fetchBrowserAccounts()).sort((a, b) => a.slot_index - b.slot_index);
-        setAccounts(list);
-
-        if (!list.length) {
-          clearTabSession();
-          redirectToAccountsChooser();
-          return false;
-        }
-
-        const savedUserId = getTabUserId();
-        let target = savedUserId ? list.find((a) => a.user_id === savedUserId) : undefined;
-
-        // A new tab has no tab-local identity: bind it to the URL's requested slot.
-        if (!savedUserId && initial) {
-          target = list.find((a) => a.slot_index === slotIndex);
-        }
-        if (!target && !savedUserId) {
-          target = list[0];
-        }
-
-        // A previously authenticated account that disappeared was signed out elsewhere.
-        if (savedUserId && !target) {
-          clearTabSession();
-          redirectToAccountsChooser();
-          return false;
-        }
-        if (!target) {
-          redirectToSignIn();
-          return false;
-        }
-
-        const contextValid =
-          savedUserId === target.user_id && (await validateTabContext().catch(() => false));
-        if (!contextValid) {
-          const selected = await selectBrowserAccount(target.user_id);
-          if (!selected.context_token) {
-            throw new Error("Unable to establish the selected account context.");
-          }
-        }
-
-        if (target.must_change_password) {
-          redirectToChangePassword(target.slot_index);
-          return false;
-        }
-
-        setCurrentAccount(target);
-        if (target.slot_index !== slotIndex) {
-          const stripped = stripSlotPrefix(window.location.pathname);
-          const nextPath = stripped === "/" ? "" : stripped;
-          window.location.replace(
-            `/u/${target.slot_index}${nextPath}${window.location.search}${window.location.hash}`,
-          );
-          return false;
-        }
-
-        const loadProfile = async () => {
-          try {
-            return await fetchDhibixMe();
-          } catch (err) {
-            if (err instanceof ApiError && err.status === 401) {
-              await selectBrowserAccount(target.user_id);
-              return await fetchDhibixMe();
-            }
-            throw err;
-          }
-        };
-
-        try {
-          const profile = await loadProfile();
-          setUser(profile);
+  const reconcile = useCallback(async (): Promise<boolean> => {
+    if (reconcilingRef.current) return false;
+    reconcilingRef.current = true;
+    try {
+      const profile = await fetchDhibixMe();
+      const account = toBrowserAccount(profile, slotIndex);
+      setUser(profile);
+      setCurrentAccount(account);
+      setAccounts([account]);
+      setAccessError(null);
+      setAccessUnavailable(false);
+      return true;
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        const refreshed = await refreshOAuthSession();
+        if (refreshed?.user) {
+          const account = toBrowserAccount(refreshed.user, slotIndex);
+          setUser(refreshed.user);
+          setCurrentAccount(account);
+          setAccounts([account]);
           setAccessError(null);
           setAccessUnavailable(false);
-        } catch (err) {
-          setUser(null);
-          const unavailable = isUnavailableError(err);
-          setAccessUnavailable(unavailable);
-          const rawMsg =
-            err instanceof Error ? err.message : "Unable to load Edge Dhibix administrator profile.";
-          setAccessError(
-            unavailable && rawMsg === "Failed to fetch"
-              ? "Unable to reach the Edge Dhibix API server. Please retry in a moment."
-              : rawMsg,
-          );
+          return true;
         }
-        return true;
-      } finally {
-        reconcilingRef.current = false;
+        clearOAuthSession();
+        redirectToSignIn();
+        return false;
       }
-    },
-    [slotIndex],
-  );
+      const unavailable = isUnavailableError(err);
+      setUser(null);
+      setAccessUnavailable(unavailable);
+      const rawMsg =
+        err instanceof Error ? err.message : "Unable to load Edge Dhibix user profile.";
+      setAccessError(
+        unavailable && rawMsg === "Failed to fetch"
+          ? "Unable to reach the Edge Dhibix API server. Please retry in a moment."
+          : rawMsg,
+      );
+      return true;
+    } finally {
+      reconcilingRef.current = false;
+    }
+  }, [slotIndex]);
 
   useEffect(() => {
     let cancelled = false;
     const run = async () => {
       let ready = false;
       try {
-        ready = await reconcile(true);
+        ready = await reconcile();
       } catch (error) {
-        console.error("Edge Dhibix session bootstrap failed:", error);
+        console.error("Edge Dhibix OAuth bootstrap failed:", error);
         if (!cancelled) redirectToSignIn();
       } finally {
         if (!cancelled && ready) setLoading(false);
@@ -164,53 +107,37 @@ export function SessionProvider({
     };
     void run();
 
-    const check = () => {
-      if (document.visibilityState === "visible") {
-        void reconcile(false).catch(() => {});
-      }
-    };
     const onAuthExpired = () => {
-      void reconcile(false).catch(() => redirectToSignIn());
+      void reconcile();
     };
-    window.addEventListener("focus", check);
     window.addEventListener("edgicode:auth-expired", onAuthExpired);
-    document.addEventListener("visibilitychange", check);
-    const interval = window.setInterval(() => {
-      if (document.visibilityState === "visible") check();
-    }, 15000);
     return () => {
       cancelled = true;
-      window.clearInterval(interval);
-      window.removeEventListener("focus", check);
       window.removeEventListener("edgicode:auth-expired", onAuthExpired);
-      document.removeEventListener("visibilitychange", check);
     };
   }, [reconcile]);
 
-  const switchAccount = useCallback(
-    (accountId: string) => {
-      const account = accounts.find((item) => item.user_id === accountId);
-      if (!account) return;
-      // noopener prevents copying the opener's sessionStorage into the new tab.
-      window.open(`/u/${account.slot_index}`, "_blank", "noopener,noreferrer");
-    },
-    [accounts],
-  );
+  const switchAccount = useCallback(() => {
+    redirectToSignIn();
+  }, []);
 
   const addAccount = useCallback(() => {
-    const continueUrl = encodeURIComponent(window.location.origin + "/u/{slot}");
-    const tab = window.open(`${ACCOUNTS_UI}/signin?continue=${continueUrl}&add=1`, "_blank");
-    if (tab) tab.opener = null;
+    redirectToSignIn();
   }, []);
 
   const retrySession = useCallback(async () => {
     setRetrying(true);
     try {
-      await reconcile(false);
+      await reconcile();
     } finally {
       setRetrying(false);
     }
   }, [reconcile]);
+
+  const signOut = useCallback(async () => {
+    await logoutOAuth();
+    redirectToSignIn(window.location.origin + "/u/0");
+  }, []);
 
   return (
     <SessionContext.Provider
@@ -224,6 +151,7 @@ export function SessionProvider({
         switchAccount,
         addAccount,
         retrySession,
+        signOut,
       }}
     >
       {loading ? (
@@ -237,7 +165,7 @@ export function SessionProvider({
             fontSize: 13,
           }}
         >
-          Verifying Edgicode session...
+          Verifying Edgicode OAuth session...
         </div>
       ) : accessError && !user ? (
         <div
@@ -253,7 +181,7 @@ export function SessionProvider({
             <h1 style={{ fontSize: 18, margin: "0 0 8px", color: "#ffffff" }}>
               {accessUnavailable
                 ? "Edge Dhibix API temporarily unavailable"
-                : "Edge Dhibix access unavailable"}
+                : "Edge Dhibix sign-in required"}
             </h1>
             <p className="muted" style={{ fontSize: 13, margin: "0 0 18px" }}>
               {accessError}
@@ -267,25 +195,9 @@ export function SessionProvider({
               >
                 {retrying ? "Retrying..." : "Retry"}
               </button>
-              {!accessUnavailable && (
-                <>
-                  {accounts
-                    .filter((a) => a.user_id !== currentAccount?.user_id)
-                    .map((acc) => (
-                      <button
-                        key={acc.user_id}
-                        type="button"
-                        className="btn secondary"
-                        onClick={() => switchAccount(acc.user_id)}
-                      >
-                        Switch to {acc.email}
-                      </button>
-                    ))}
-                  <button type="button" className="btn secondary" onClick={addAccount}>
-                    Add another account
-                  </button>
-                </>
-              )}
+              <button type="button" className="btn secondary" onClick={() => redirectToSignIn()}>
+                Sign in with Edgicode
+              </button>
             </div>
           </div>
         </div>

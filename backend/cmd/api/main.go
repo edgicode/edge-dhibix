@@ -24,6 +24,7 @@ import (
 	"github.com/edgicode/edge-dhibix/backend/internal/auth"
 	"github.com/edgicode/edge-dhibix/backend/internal/config"
 	"github.com/edgicode/edge-dhibix/backend/internal/m2m"
+	"github.com/edgicode/edge-dhibix/backend/internal/mailer"
 	"github.com/edgicode/edge-dhibix/backend/internal/ratelimit"
 	"github.com/edgicode/edge-dhibix/backend/internal/sshbroker"
 	"github.com/edgicode/edge-dhibix/backend/internal/status"
@@ -101,6 +102,7 @@ type API struct {
 	cfg           config.Monitoring
 	authCfg       config.CentralAuth
 	authenticator *auth.Authenticator
+	centralMailer *mailer.CentralClient
 	m2mCfg        config.M2M
 	m2mVerifier   *m2m.CentralVerifier
 	m2mClient     *m2m.Client
@@ -204,6 +206,10 @@ func main() {
 		RSAPrivateKey: m2mRSAPriv,
 		PrivateKey:    m2mEdPriv,
 	})
+	centralMailer := mailer.CentralFromEnv()
+	if !centralMailer.Enabled() {
+		log.Printf("INFO: EMAIL_API_KEY is not set; Edge Dhibix welcome and Dhibix Agent offline emails are disabled.")
+	}
 	api := &API{
 		db:            db,
 		pepper:        os.Getenv("AGENT_TOKEN_PEPPER"),
@@ -211,6 +217,7 @@ func main() {
 		cfg:           cfg,
 		authCfg:       authCfg,
 		authenticator: authenticator,
+		centralMailer: centralMailer,
 		m2mCfg:        m2mCfg,
 		m2mVerifier:   m2mVerifier,
 		m2mClient:     m2mClient,
@@ -327,7 +334,14 @@ func (a *API) routes() http.Handler {
 			r.Get("/auth/me", m2m.AdminMe)
 		})
 
-		// Authenticated auth routes (backed by Edgicode Central)
+		// Edgicode OAuth 2.0 / OIDC (Authorization Code + PKCE S256).
+		r.With(timeout).Get("/auth/login", a.oauthLogin)
+		r.With(timeout).Get("/auth/callback", a.oauthCallback)
+		r.With(timeout).Post("/auth/exchange", a.oauthExchange)
+		r.With(timeout).Post("/auth/refresh", a.oauthRefresh)
+		r.With(timeout).Post("/auth/logout", a.oauthLogout)
+
+		// Authenticated auth routes (backed by Edgicode OAuth 2.0)
 		r.Group(func(r chi.Router) {
 			r.Use(timeout, a.requireAdmin)
 			r.Get("/auth/me", a.authMe)
@@ -415,7 +429,7 @@ func (a *API) cors(next http.Handler) http.Handler {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Vary", "Origin")
 			w.Header().Set("Access-Control-Allow-Credentials", "true")
-			w.Header().Set("Access-Control-Allow-Headers", "Accept, Authorization, Content-Type, X-Account-Context, X-Agent-Token, X-Server-ID, X-Auth-Token, Idempotency-Key")
+			w.Header().Set("Access-Control-Allow-Headers", "Accept, Authorization, Content-Type, X-Agent-Token, X-Server-ID, X-Auth-Token, Idempotency-Key")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 		}
 		if r.Method == http.MethodOptions {

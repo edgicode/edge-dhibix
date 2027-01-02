@@ -1,4 +1,4 @@
-import { getTabContextToken } from "./session";
+import { getAccessToken, refreshOAuthSession } from "./session";
 import type { User } from "./auth";
 
 export const API_URL = (process.env.NEXT_PUBLIC_API_URL || "https://dhibix-api.edgicode.com").replace(/\/$/, "");
@@ -13,13 +13,13 @@ export class ApiError extends Error {
 }
 
 function buildAuthHeaders(extra?: HeadersInit): Record<string, string> {
-  const token = typeof window !== "undefined" ? getTabContextToken() : null;
+  const token = getAccessToken();
   const headers: Record<string, string> = {
     Accept: "application/json",
     ...(extra as Record<string, string>),
   };
-  if (token && !headers["X-Account-Context"]) {
-    headers["X-Account-Context"] = token;
+  if (token && !headers["Authorization"]) {
+    headers["Authorization"] = `Bearer ${token}`;
   }
   return headers;
 }
@@ -28,17 +28,24 @@ export type ServerStatus = "pending" | "online" | "stale" | "offline" | "disconn
 export type Server = { id:string; name:string; kind:string; host:string; os:string; status:ServerStatus|string; last_seen?:string; created_at:string; hostname?:string; kernel?:string; arch?:string; cpu_model?:string; logical_cores?:number; memory_total_bytes?:number; boot_time?:string; agent_version?:string; last_collected_at?:string; heartbeat_age_seconds?:number; agent_disconnected?:boolean; in_maintenance?:boolean };
 
 export async function api<T>(path:string, init?:RequestInit):Promise<T> {
-  const headers = buildAuthHeaders({
-    "Content-Type": "application/json",
-    ...(init?.headers as Record<string, string>),
-  });
+  const exec = () =>
+    fetch(`${API_URL}/api/v1${path}`, {
+      ...init,
+      credentials: "include",
+      headers: buildAuthHeaders({
+        "Content-Type": "application/json",
+        ...(init?.headers as Record<string, string>),
+      }),
+      cache: "no-store",
+    });
 
-  const res = await fetch(`${API_URL}/api/v1${path}`, {
-    ...init,
-    credentials: "include",
-    headers,
-    cache: "no-store",
-  });
+  let res = await exec();
+  if (res.status === 401 && path !== "/auth/refresh") {
+    const refreshed = await refreshOAuthSession();
+    if (refreshed) {
+      res = await exec();
+    }
+  }
   if (!res.ok) {
     let errorMsg = `API error ${res.status}`;
     try {

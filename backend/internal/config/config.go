@@ -34,11 +34,18 @@ type Monitoring struct {
 	AuthFailureBurst   int
 }
 
-// CentralAuth holds Edgicode Central identity and OAuth verification settings.
+// CentralAuth holds Edgicode Central identity and OAuth 2.0 settings.
 type CentralAuth struct {
 	EdgicodeServerURL           string
 	JWKSURL                     string
 	JWTIssuer                   string
+	OAuthClientID               string
+	OAuthClientSecret           string
+	OAuthRedirectURI            string
+	OAuthStateSecret            string
+	FrontendURL                 string
+	CookieDomain                string
+	CookieSecure                bool
 	OAuthIntrospectURL          string
 	OAuthIntrospectClientID     string
 	OAuthIntrospectClientSecret string
@@ -98,7 +105,8 @@ func CentralAuthFromEnv(lookup func(string) (string, bool)) (CentralAuth, error)
 	if lookup == nil {
 		lookup = os.LookupEnv
 	}
-	serverURL := strings.TrimRight(envOrLookup(lookup, "EDGICODE_SERVER_URL", "https://server.edgicode.com"), "/")
+	serverURL := strings.TrimRight(envOrLookup(lookup, "CENTRAL_SERVER_URL", envOrLookup(lookup, "EDGICODE_SERVER_URL", "https://server.edgicode.com")), "/")
+	issuer := strings.TrimRight(envOrLookup(lookup, "OAUTH_ISSUER", envOrLookup(lookup, "JWT_ISSUER", serverURL)), "/")
 	jwksURL := envOrLookup(lookup, "JWKS_URL", serverURL+"/api/v1/oauth/jwks")
 	introspectURL := envOrLookup(lookup, "OAUTH_INTROSPECT_URL", serverURL+"/api/v1/oauth/introspect")
 	audRaw := envOrLookup(lookup, "OAUTH_AUDIENCE", envOrLookup(lookup, "JWT_AUDIENCE", "https://dhibix-api.edgicode.com,dhibix-api.edgicode.com"))
@@ -116,11 +124,37 @@ func CentralAuthFromEnv(lookup func(string) (string, bool)) (CentralAuth, error)
 	reqRaw, _ := lookup("OAUTH_REQUIRE_INTROSPECTION")
 	cID, _ := lookup("OAUTH_INTROSPECT_CLIENT_ID")
 	cSec, _ := lookup("OAUTH_INTROSPECT_CLIENT_SECRET")
+	oauthCID := envOrLookup(lookup, "OAUTH_CLIENT_ID", strings.TrimSpace(cID))
+	oauthCSec := envOrLookup(lookup, "OAUTH_CLIENT_SECRET", strings.TrimSpace(cSec))
+	envVal, _ := lookup("APP_ENV")
+	isProd := strings.EqualFold(strings.TrimSpace(envVal), "production")
+	frontendURL := strings.TrimRight(envOrLookup(lookup, "DHIBIX_FRONTEND_URL", envOrLookup(lookup, "FRONTEND_URL", "https://dhibix.edgicode.com")), "/")
+	redirectURI := envOrLookup(lookup, "OAUTH_REDIRECT_URI", frontendURL+"/auth/callback")
+	stateSecret := envOrLookup(lookup, "OAUTH_STATE_SECRET", envOrLookup(lookup, "AUTH_STATE_SECRET", ""))
+	if stateSecret == "" && !isProd {
+		stateSecret = "edge-dhibix-dev-oauth-state-secret-min-32"
+	}
+	cookieDomain := envOrLookup(lookup, "SESSION_COOKIE_DOMAIN", "")
+	if isProd && cookieDomain == "" {
+		cookieDomain = ".edgicode.com"
+	}
+	cookieSecRaw, hasCookieSec := lookup("COOKIE_SECURE")
+	cookieSecure := isProd
+	if hasCookieSec && strings.TrimSpace(cookieSecRaw) != "" {
+		cookieSecure = parseBool(cookieSecRaw)
+	}
 
 	c := CentralAuth{
 		EdgicodeServerURL:           serverURL,
 		JWKSURL:                     jwksURL,
-		JWTIssuer:                   envOrLookup(lookup, "JWT_ISSUER", serverURL),
+		JWTIssuer:                   issuer,
+		OAuthClientID:               oauthCID,
+		OAuthClientSecret:           oauthCSec,
+		OAuthRedirectURI:            redirectURI,
+		OAuthStateSecret:            stateSecret,
+		FrontendURL:                 frontendURL,
+		CookieDomain:                cookieDomain,
+		CookieSecure:                cookieSecure,
 		OAuthIntrospectURL:          introspectURL,
 		OAuthIntrospectClientID:     strings.TrimSpace(cID),
 		OAuthIntrospectClientSecret: strings.TrimSpace(cSec),
@@ -137,8 +171,7 @@ func CentralAuthFromEnv(lookup func(string) (string, bool)) (CentralAuth, error)
 		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil {
 			return c, errors.New(name + " must be a valid absolute URL")
 		}
-		envVal, _ := lookup("APP_ENV")
-		if strings.EqualFold(strings.TrimSpace(envVal), "production") && u.Scheme != "https" {
+		if isProd && u.Scheme != "https" {
 			return c, errors.New(name + " must use HTTPS in production")
 		}
 	}
